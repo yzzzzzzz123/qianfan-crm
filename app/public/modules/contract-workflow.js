@@ -3,6 +3,7 @@ import {profitEditor} from './profit-editor.js';
 import {maintenanceForm,maintenanceItem} from './contract-maintenance.js';
 import {canDeleteContract} from './contract-fields.js';
 import {collectionForm} from './collection-forms.js';
+import {contractOpportunityField} from './contract-opportunities.js';
 import {esc,input,select,textarea,formShell,empty,actionButton as button} from '../ui.js';
 export {contractList,contractFacts,paymentDetails,collectionDetail,collectionsPage,contractWorkspace,contractHistoryList} from './contract-workspace.js';
 export {contractAnalysisPanel} from './contract-analysis-view.js';
@@ -20,11 +21,10 @@ export function formWorkflow(S,type,id){
  if(type==='contract-meta'){
   if(!editable||!c)return empty('无权修改合同资料');
   const sellers=S.users.filter(u=>(admin||u.id===S.actor.id)&&u.active&&u.role!=='pm'&&u.business_member!==0&&!u.developer_admin);
-  const opportunities=S.opportunities.filter(o=>admin||o.owner_id===S.actor.id).map(o=>[o.id,o.name]);if(c.opportunity_id&&!opportunities.some(([id])=>id===c.opportunity_id))opportunities.push([c.opportunity_id,'当前关联商机 #'+c.opportunity_id]);
   const locked=false;
   return formShell('修改合同基本资料',c.contract_no||c.code,
    (locked?`<div class="wide workflow-notice warning">${esc(c.locks.message)}</div>`:'')+
-   select('customer_id','关联客户',S.customers.filter(x=>x.id===c.customer_id||admin||x.owner_id===S.actor.id&&!x.shared).map(x=>[x.id,x.short_name||x.name]),c.customer_id)+select('opportunity_id','关联商机',[['','无关联商机'],...opportunities],c.opportunity_id||'')+input('name','合同名称',c.name)+input('contract_no','合同编号',c.contract_no||'','text',false)+
+   select('customer_id','关联客户',S.customers.filter(x=>x.id===c.customer_id||admin||x.owner_id===S.actor.id&&!x.shared).map(x=>[x.id,x.short_name||x.name]),c.customer_id)+contractOpportunityField(S,c.customer_id,c.opportunity_id)+input('name','合同名称',c.name)+input('contract_no','合同编号',c.contract_no||'','text',false)+
    select('owner_id','销售归属',[['','归属待核对'],...sellers.map(u=>[u.id,u.name])],c.owner_id||'',!admin||locked?'disabled':'')+
    input('sign_date','合同签订日期',c.sign_date,'date',true,locked?'readonly':'')+input('valid_until','产品到期日',c.valid_until||'','date',false)+
    select('order_type','订单类型',[['','待补充'],'代销','经销','千帆'],c.order_type||'')+select('sale_type','销售类型',[['','待补充'],'新签自建','新签分发','续费','增购'],c.sale_type||'')+

@@ -1,5 +1,6 @@
 import {canManageContractData,canManageContract} from './contract-access.js';
 import {profitEditor} from './profit-editor.js';
+import {contractOpportunityField} from './contract-opportunities.js';
 import {canDeleteContract} from './contract-fields.js';
 import {contractList,contractFacts,formWorkflow,contractAnalysisPanel,paymentDetails,contractWorkspace,renewalTags,paymentTypes} from './contract-workflow.js';
 import {esc,icon,money,plainMoney,dateLabel,userName,salesName,customerName,badge,actionButton as button,sectionHead,empty,select,input,textarea,formShell} from '../ui.js';
@@ -79,7 +80,7 @@ export function formContracts(S,type,id,options) {
     const extraFields=saleType+pmField+select('renewal_tag','产品续费标签',[['','待补充'],...renewalTags],'')+
       select('payment_type','付款类型',[['','待补充'],...paymentTypes],'')+input('valid_until','产品到期日','','date',false)+textarea('scope','交付范围');
     return formShell('新增合同','保存即登记签署，签章附件可后补。',
-      (o?context:select('customer_id','关联客户',[['','请选择客户'],...customerOptions],'','required'))+
+      (o?context:select('customer_id','关联客户',[['','请选择客户'],...customerOptions],'','required')+contractOpportunityField(S))+
       input('name','合同名称',o?.name||'')+input('sign_date',o?'实际签约日期':'签约日期',o?'':S.today,'date')+
       ownerField+orderType+input('contract_no','合同编号','','text',false)+
       `<div class="wide items-editor"><div class="section-head"><h3>合同明细</h3><button type="button" class="btn secondary" data-action="add-item">${icon('plus')}添加明细</button></div>${hint?`<p class="field-help">${esc(hint)}</p>`:''}<div id="contract-items">${rows.map((row,index)=>contractItemRow(S,index,row)).join('')}</div></div>

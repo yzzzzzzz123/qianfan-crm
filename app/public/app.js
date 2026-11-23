@@ -8,6 +8,7 @@ import {formShell,textarea} from './ui.js';
 import {installSearchSelects} from './modules/search-select.js';
 import {bindCommittedSearch,isCompositionEvent,isSearchComposing} from './modules/search-input.js';
 import {mountMaintenance,maintenancePayload,bindMaintenanceActions} from './modules/contract-maintenance.js';
+import {mountContractOpportunities,contractCreatePayload} from './modules/contract-opportunities.js';
 import {installTablePanning} from './modules/table-pan.js';
 import {collectionDetail,contractWorkspace,contractHistoryList} from './modules/contract-workflow.js';
 import {mountCollectionForm,syncCollectionForm,showCollectionError,contractFile} from './modules/collection-controller.js';
@@ -261,6 +262,7 @@ document.addEventListener('toggle',event=>{
 function openForm(type, id = "", quarter = "") {
   formReturn = panel?{...panel,scrollTop:dialog.scrollTop,...customerSections()}:null;
   openHtml(formContent(S, type, id, quarter), false);
+  if(['contract','contract-meta','contract-maintain'].includes(type))mountContractOpportunities(dialog.querySelector('form'),S);
   if(['contract-maintain','contract-items'].includes(type)){
     const form=dialog.querySelector('form'),record=S.contracts.find(c=>c.id===Number(id));
     if(form){form.dataset.locked='false';mountMaintenance(form,record);}
@@ -919,6 +921,7 @@ document.addEventListener("submit", async (e) => {
     if (type === "contract" || type === "convert") {
       path = "/contracts";
       if (type === "convert") body.opportunity_id = id;
+      body=contractCreatePayload(S,body);
       if(body.owner_id==='')delete body.owner_id;
       body.items = [...form.querySelectorAll(".item-row")].map((row) =>
         Object.fromEntries(

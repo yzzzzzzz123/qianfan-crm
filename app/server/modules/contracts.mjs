@@ -50,24 +50,26 @@ function workflowFields(body,db,{actor}) {
 }
 // A saved contract is a signed business fact. Filing an optional attachment is
 // separate, and must not change another salesperson's linked records.
-function syncSignedContract(context,contract,{filing=false}={}){
+function syncSignedContract(context,contract,{filing=false,recordMilestone=true}={}){
+  if(contract.retired_at||contract.terminated_at||contract.lifecycle==='草稿')return;
   const {db,actor,scoped,insert,update}=context,at=now();
   const linked=contract.opportunity_id?one(db,'SELECT * FROM opportunities WHERE id=?',contract.opportunity_id):null;
   const opportunity=linked&&!linked.archived_at&&(actor.role==='admin'||linked.owner_id===actor.id)?scoped('opportunities',linked.id,actor):null;
   if(opportunity){
     assert(opportunity.stage!=='输单','输单商机须核对恢复后再登记已签署合同',409);
-    const total=one(db,"SELECT SUM(amount) total FROM contracts WHERE retired_at IS NULL AND opportunity_id=? AND lifecycle!='草稿'",opportunity.id).total;
+    const total=one(db,"SELECT SUM(amount) total FROM contracts WHERE retired_at IS NULL AND terminated_at IS NULL AND opportunity_id=? AND lifecycle!='草稿'",opportunity.id).total;
     assert(opportunity.product_amount===null||opportunity.product_amount<=total,'已签署合同总额低于商机产品金额，请先核对金额');
     if(opportunity.stage!=='赢单'){
       const firstWin=!one(db,"SELECT 1 FROM stage_history WHERE opportunity_id=? AND to_stage='赢单'",opportunity.id);
       insert('stage_history',{opportunity_id:opportunity.id,from_stage:opportunity.stage,to_stage:'赢单',at});
       if(firstWin)context.winReports?.recordWin(opportunity,contract,total,at);
     }
-    update('opportunities',opportunity.id,{stage:'赢单',amount:total,next_action:'跟进合同履约、验收与回款节点',follow_date:null,stage_at:opportunity.stage==='赢单'?opportunity.stage_at:at,updated_at:at});
-    insert('activities',{opportunity_id:opportunity.id,user_id:actor.id,source:'系统里程碑',activity_type:'系统',summary:`${filing?'已确认签署合同':'已登记签署合同'} ${contract.contract_no||code('HT',contract.id,contract.created_at)}`,action:'明确交付与回款节点',activity_date:today(),created_at:at});
+    if(opportunity.stage!=='赢单')update('opportunities',opportunity.id,{stage:'赢单',amount:total,next_action:'跟进合同履约、验收与回款节点',follow_date:null,stage_at:at,updated_at:at});
+    else if(opportunity.amount!==total)update('opportunities',opportunity.id,{amount:total,updated_at:at});
+    if(recordMilestone||opportunity.stage!=='赢单')insert('activities',{opportunity_id:opportunity.id,user_id:actor.id,source:'系统里程碑',activity_type:'系统',summary:`${filing?'已确认签署合同':'已登记签署合同'} ${contract.contract_no||code('HT',contract.id,contract.created_at)}`,action:'明确交付与回款节点',activity_date:today(),created_at:at});
   }
   const customer=one(db,'SELECT owner_id,status FROM customers WHERE id=?',contract.customer_id);
-  if(customer&&!['流失','冻结'].includes(customer.status)&&(actor.role==='admin'||customer.owner_id===actor.id))update('customers',contract.customer_id,{status:'成交',updated_at:at});
+  if(customer&&!['流失','冻结','成交'].includes(customer.status)&&(actor.role==='admin'||customer.owner_id===actor.id))update('customers',contract.customer_id,{status:'成交',updated_at:at});
 }
 /** contracts: unmatched routes return undefined; transaction and idempotency are owned by service.mjs. */
 export function handleContracts(context) {
@@ -281,6 +283,7 @@ export function handleContracts(context) {
     if(b.valid_until!==undefined||b.sign_date!==undefined){const until=b.valid_until===undefined?c.valid_until:row.valid_until;assert(!until||until>=(row.sign_date||c.sign_date),'合同到期日不能早于签约日期');}
     assert(Object.keys(row).length, "没有可更新内容");
     update("contracts", c.id, row);
+    if(row.opportunity_id!==undefined)syncSignedContract(context,{...c,...row},{recordMilestone:false});
     audit(actor, "更新合同", "contract", c.id, {...row,before:Object.fromEntries(Object.keys(row).map(key=>[key,c[key]])),...(itemChanges.length?{items:itemChanges}:{}),...(b.reason!==undefined?{reason:text(b.reason,'变更原因',1000,false)}:{})});
     return { id: c.id, message: "合同已更新" };
   }
