@@ -9,7 +9,7 @@ const parsePayload=value=>{try{return JSON.parse(value||'{}');}catch{return {};}
 const parameter=(params,key)=>params instanceof URLSearchParams?params.get(key):params?.[key];
 function positiveId(value,label){const id=Number(value);assert(Number.isSafeInteger(id)&&id>0,label+'无效');return id;}
 function balances(db,contract){
- const collected=one(db,"SELECT COALESCE(SUM(amount),0) amount FROM payments WHERE contract_id=? AND status='已到账'",contract.id).amount;
+ const collected=one(db,"SELECT COALESCE(SUM(amount),0) amount FROM net_receipts WHERE contract_id=? AND status='已到账'",contract.id).amount;
  const planned=all(db,"SELECT p.id,p.amount,COALESCE(SUM(l.amount),0) settled FROM payments p LEFT JOIN payment_plan_links l ON l.plan_id=p.id WHERE p.contract_id=? AND p.status!='已到账' AND p.voided_at IS NULL GROUP BY p.id",contract.id).reduce((sum,p)=>sum+p.amount-p.settled,0);
  return {contract_amount:contract.amount,collected,outstanding:contract.amount-collected,plan_remaining:planned};
 }
@@ -49,7 +49,7 @@ function evaluateRestore(db,record,actor){
  }else if(record.type==='item'){
   const items=all(db,'SELECT * FROM contract_items WHERE contract_id=? AND retired_at IS NULL',c.id),restored=[...items,{...row,retired_at:null}];
   after.contract_amount=restored.reduce((sum,i)=>sum+i.amount,0);after.outstanding=after.contract_amount-after.collected;
-  const split=contractSplit({...c,amount:after.contract_amount},restored),known=all(db,"SELECT amount,product_amount FROM payments WHERE contract_id=? AND status='已到账' AND product_amount IS NOT NULL",c.id);
+  const split=contractSplit({...c,amount:after.contract_amount},restored),known=all(db,"SELECT amount,product_amount FROM net_receipts WHERE contract_id=? AND status='已到账' AND product_amount IS NOT NULL",c.id);
   if(after.outstanding<0)blockers.push({code:'RECEIPTS_EXCEED_CONTRACT',message:'恢复并重新合计明细后，合同金额低于已到账；请先核对当前合同金额和实收。'});
   if(after.plan_remaining>after.outstanding)blockers.push({code:'PLAN_CAPACITY',message:'恢复后的有效计划余款超过合同未收金额，请先调整计划。'});
   if(known.length&&(!split.valid||known.reduce((sum,p)=>sum+p.product_amount,0)>split.product||known.reduce((sum,p)=>sum+p.amount-p.product_amount,0)>split.service))blockers.push({code:'ALLOCATION_CONFLICT',message:'恢复后的产品／服务分类与已有到账分配冲突，请先核对分类或实收分配。'});
@@ -73,7 +73,7 @@ function evaluateRestore(db,record,actor){
     if(after.outstanding<0)blockers.push({code:'RECEIPTS_EXCEED_CONTRACT',message:'恢复后累计实收超过合同金额，请先核对当前账务。'});
     if(row.product_amount!=null){
      const split=contractSplit(c,all(db,'SELECT * FROM contract_items WHERE contract_id=? AND retired_at IS NULL',c.id));
-     const known=all(db,"SELECT amount,product_amount FROM payments WHERE contract_id=? AND status='已到账' AND product_amount IS NOT NULL",c.id);
+     const known=all(db,"SELECT amount,product_amount FROM net_receipts WHERE contract_id=? AND status='已到账' AND product_amount IS NOT NULL",c.id);
      if(split.valid&&(row.product_amount+known.reduce((sum,p)=>sum+p.product_amount,0)>split.product||row.amount-row.product_amount+known.reduce((sum,p)=>sum+p.amount-p.product_amount,0)>split.service))blockers.push({code:'ALLOCATION_CONFLICT',message:'恢复后的产品／服务累计实收超过合同对应金额，请先修正分配。'});
     }
    }else if(!row.voided_at){after.plan_remaining+=row.amount-links.reduce((sum,l)=>sum+l.amount,0);if(after.plan_remaining>after.outstanding)blockers.push({code:'PLAN_CAPACITY',message:'恢复计划后余款合计超过合同未收金额，请先调整已重排计划。'});}
@@ -125,12 +125,13 @@ export function handleAdminRecords(ctx){
  if((m=path.match(/^\/api\/contracts\/(\d+)\/(restore|resume)$/))&&method==='POST'){
   assertContractDataAccess(actor);const c=one(db,'SELECT * FROM contracts WHERE id=?',Number(m[1]));assert(c,'合同不存在',404);assertContractDataAccess(actor,c);const reason=text(b.reason,'恢复原因',1000);
   if(m[2]==='restore'){assert(c.retired_at,'合同没有删除');const preview=previewRecycle(ctx,actor,{type:'contract',id:c.id});assert(preview.can_restore,preview.blockers.map(x=>x.message).join(' '),409);assert(!c.contract_no||!one(db,'SELECT id FROM contracts WHERE contract_no=? AND retired_at IS NULL AND id!=?',c.contract_no,c.id),'编号已被使用，请先修正冲突编号',409);update('contracts',c.id,{retired_at:null});}
-  else {assert(c.terminated_at,'合同没有终止');update('contracts',c.id,{terminated_at:null,termination_reason:''});}
+  else {assert(c.terminated_at,'合同没有终止');update('contracts',c.id,{terminated_at:null,termination_reason:'',termination_receivable:null});}
   audit(actor,m[2]==='restore'?'恢复合同':'恢复履约','contract',c.id,{reason,before:c});return {id:c.id,message:'合同已恢复，历史变更记录继续保留'};
  }
  if((m=path.match(/^\/api\/(payments|attachments)\/(\d+)$/))&&method==='DELETE'){
   assertContractDataAccess(actor);const table=m[1],row=one(db,`SELECT * FROM ${table} WHERE id=?`,Number(m[2]));assert(row,'记录不存在',404);
   const contractId=table==='payments'?row.contract_id:row.entity==='contract'?row.entity_id:null;assert(contractId,'仅支持合同附件');scoped('contracts',contractId,actor);
+  if(table==='payments')assert(!one(db,'SELECT id FROM payment_refunds WHERE receipt_id=?',row.id)&&!one(db,'SELECT receipt_id FROM receipt_verifications WHERE receipt_id=?',row.id),'本笔到账已关联退款或预收核实，请保留原流水并通过纠错入口处理',409);
   const reason=text(b.reason,'删除原因',1000);assert(b.confirmed===true,'请确认删除，记录将进入可恢复回收站');
   const links=table==='payments'?all(db,'SELECT * FROM payment_plan_links WHERE plan_id=? OR receipt_id=?',row.id,row.id):[];
   const archived=table==='attachments'&&one(db,'SELECT archive_attachment_id FROM contracts WHERE id=?',contractId).archive_attachment_id===row.id;
@@ -147,7 +148,7 @@ export function handleAdminRecords(ctx){
   assertContractDataAccess(actor);const entry=one(db,'SELECT * FROM record_recycle_bin WHERE id=?',Number(m[1]));assert(entry&&!entry.restored_at,'回收记录不存在或已恢复',404);const kind=entry.entity==='attachments'?'attachment':parsePayload(entry.payload).row?.status==='已到账'?'payment':'plan',preview=previewRecycle(ctx,actor,{type:kind,id:entry.id});assert(preview.can_restore,preview.blockers.map(x=>x.message).join(' '),409);scoped('contracts',entry.contract_id,actor);const reason=text(b.reason,'恢复原因',1000),p=JSON.parse(entry.payload);
   assert(!one(db,`SELECT id FROM ${entry.entity} WHERE id=?`,entry.record_id),'原编号已占用，无法覆盖',409);
   if(entry.entity==='payments'){
-   const c=one(db,'SELECT amount FROM contracts WHERE id=?',entry.contract_id),collected=one(db,"SELECT COALESCE(SUM(amount),0) n FROM payments WHERE contract_id=? AND status='已到账'",entry.contract_id).n;
+   const c=one(db,'SELECT amount FROM contracts WHERE id=?',entry.contract_id),collected=one(db,"SELECT COALESCE(SUM(amount),0) n FROM net_receipts WHERE contract_id=? AND status='已到账'",entry.contract_id).n;
    assert(p.row.status!=='已到账'||collected+p.row.amount<=c.amount,'恢复后实收超过合同金额，请先核对当前账务',409);
    for(const link of p.links)assert(one(db,'SELECT id FROM payments WHERE id=?',link.plan_id===p.row.id?link.receipt_id:link.plan_id),'关联记录尚未恢复，请先恢复对应计划或实收',409);
    if(p.row.status!=='已到账'&&!p.row.voided_at){const settled=p.links.reduce((s,l)=>s+l.amount,0);assertPlanCapacity(db,{id:entry.contract_id,amount:c.amount},p.row.amount-settled);}

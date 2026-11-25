@@ -67,6 +67,7 @@ export function isCommissionPending(row) {
 }
 
 export function commissionAmountStatus(row) {
+  if(row.month_closure)return '已封账';
   if (!finite(estimated(row))) return '待完善信息';
   return isCommissionPending(row) ? '暂算 / 待完善' : '已计算';
 }
@@ -98,6 +99,7 @@ export function selectCommissionRows(S, P = {}) {
     if (!roleVisible(S, row)) return false;
     if (S.actor.role === 'admin' && P.owner && Number(row.sales_id) !== Number(P.owner)) return false;
     if (selected && row.period !== selected) return false;
+    if(P.commissionStatus==='closed'&&!row.month_closure||P.commissionStatus==='unclosed'&&row.month_closure)return false;
     if (P.commissionStatus === 'pending' && !isCommissionPending(row)) return false;
     if (P.commissionStatus === 'calculated' && isCommissionPending(row)) return false;
     return matchesSearch(S, row, P.commissionQ);
@@ -204,6 +206,8 @@ function lineAmount(line) {
 }
 
 export function commissionBasisLabel(row, line) {
+  if(line.component==='adjustment')return '管理员封账调整';
+  if(line.component==='refund')return '退款冲减';
   if (line.component === 'product') return '产品实际回款毛利';
   if (line.component === 'service') return isMonthlyManagement(row) ? '开发运维实际回款毛利' : '开发运维实际回款';
   if (line.component === 'legacy') return '合同毛利（原口径）';
@@ -233,6 +237,14 @@ export function buildCommissionExport(S, P = {}) {
   for (const task of tasks) {
     const sources = task.contracts.map(source => ({ ...source, record: actualContract(S, source.id) }));
     issueRows.push([task.sales_name, task.period, kindName(S, task), task.responsible_label, sources.map(source => source.record?.contract_no || source.record?.code || '').filter(Boolean).join('；'), sources.map(source => source.name).join('；'), `${task.title}：${task.detail} ${task.impact}：${task.impact_message}`, S.actor?.role !== 'admin' && task.responsibility === 'admin' ? `需管理员处理：${task.action_label}` : task.action_label]);
+  }
+  const timestamp=S.commission.updated_at||new Date().toISOString();
+  const versions=[...new Set(selected.map(row=>row.policy_version||row.policy?.version||row.scheme||'历史规则'))].join(' / ');
+  for(const table of [summaryRows,detailRows,issueRows])for(let i=0;i<table.length;i++)table[i].push(...(i===0?['统计时点','规则版本']: [timestamp,versions]));
+  if(selected.some(row=>row.month_closure)){
+    summaryRows[0][3]='当月提成金额(元)';
+    summaryRows[0].push('封账版本','首次确认时间','首次确认人','最近调整原因');
+    selected.forEach((row,i)=>{const c=row.month_closure;summaryRows[i+1].push(c?.version||'',c?.confirmed_at||'',c?.confirmed_by_name||'',c?.reason||'');});
   }
   return { summaryRows, detailRows, issueRows };
 }

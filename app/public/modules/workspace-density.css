@@ -417,3 +417,31 @@ dialog.form-dialog > :is(.compact-business-form, .contract-create-form) > .dialo
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.business-task-panel { margin: 16px 0; padding: 20px; }
+.business-task-panel h2 { margin: 0 0 12px; font-size: 17px; }
+.business-task-panel h2 small { margin-left: 8px; font-size: 12px; color: var(--muted, #64748b); font-weight: 400; }
+.business-task-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line, #e2e8f0); }
+.business-task-row > div:first-child { min-width: 0; }
+.business-task-row p { margin: 5px 0 0; color: var(--muted, #64748b); font-size: 13px; overflow-wrap: anywhere; }
+.business-task-row > div:last-child { display: flex; gap: 6px; flex-shrink: 0; }
+.closure-note { margin: 12px 0; padding: 12px 16px; border: 1px solid #cbdff5; border-radius: 8px; background: #f2f7ff; }
+.receipt-closure { padding-top: 8px; font-size: 13px; }
+.receipt-closure p { margin: 6px 0; }
+.refund-record { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 10px; background: #fff8f0; border-radius: 6px; }
+.refund-record small { display: block; margin-top: 4px; color: #64748b; }
+.target-monthly { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border: 1px solid #dae4ef; border-radius: 8px; padding: 12px; }
+.target-monthly legend { font-size: 13px; padding: 0 5px; }
+.transition-panel { padding: 20px; margin: 16px 0; }
+.workflow-daily-table td:nth-child(7) { overflow: hidden; }
+.workflow-owner-name { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mobile-performance-toggle { display: none; }
+@media(max-width: 600px) {
+  .mobile-performance-toggle { display: inline-flex; float: right; margin-bottom: 8px; }
+  .performance-toolbar[data-filters-open="false"] .performance-filters > :not(:first-child) { display: none; }
+  #content .performance-workspace .performance-overview { display: flex; overflow-x: auto; gap: 8px; padding-bottom: 5px; }
+  #content .performance-workspace .performance-overview-item { flex: 0 0 100px; }
+  .business-task-row { align-items: flex-start; flex-direction: column; }
+  .business-task-row > div:last-child { flex-wrap: wrap; }
+  .target-monthly { grid-template-columns: 1fr; }
+}

@@ -1,3 +1,4 @@
+import {cashMovements} from './contract-cash.js';
 import {isClosedStage} from '../ui.js';
 import {isOpenPlan,planRemaining} from './collection-forms.js';
 
@@ -43,7 +44,7 @@ function collectionTasks(contract,today) {
   }).map(plan => {
     const date = dateOnly(plan.promise_date);
     const bucket = date < today ? 'overdue' : 'today';
-    const reason = contract.terminated_at ? '合同已终止，原收款计划仍有余款' :
+    const reason = contract.terminated_at ? '合同终止后保留的应收待催收' :
       bucket === 'overdue' ? '收款计划逾期' : '收款计划今天到期';
     return {kind:'collection',bucket,id:plan.id,contract,plan,date,
       amount:knownAmount(planRemaining(plan)),reason,level:plan.escalation || 'normal'};
@@ -63,6 +64,7 @@ export function workbenchModel(S,requestedOwner = '') {
   const month = today.slice(0,7);
   const role = S.actor?.role;
   const opportunities = (S.opportunities ?? []).filter(o => !o.archived_at && !isClosedStage(o.stage));
+  const paused=(S.opportunities??[]).filter(o=>!o.archived_at&&o.stage==='搁置'&&dateOnly(o.follow_date)&&dateOnly(o.follow_date)<=today);
   const contracts = (S.contracts ?? []).filter(activeContract);
   const assigned = new Set([...opportunities,...contracts].map(record => String(record.owner_id)));
   const owners = role === 'admin' ? (S.users ?? []).filter(user =>
@@ -74,14 +76,14 @@ export function workbenchModel(S,requestedOwner = '') {
   const visibleContracts = contracts.filter(inScope);
   const expected = active.filter(o => inMonth(o.expected_date,month))
     .sort((a,b) => a.expected_date.localeCompare(b.expected_date));
-  const signed = visibleContracts.filter(c => inMonth(c.sign_date,month))
+  const signed = visibleContracts.filter(c => !c.terminated_at && inMonth(c.sign_date,month))
     .sort((a,b) => b.sign_date.localeCompare(a.sign_date));
   const receipts = visibleContracts.flatMap(contract =>
-    (contract.payments ?? []).filter(payment => payment.status === '已到账' && !payment.voided_at &&
+    cashMovements(contract).filter(payment => payment.status === '已到账' && !payment.voided_at &&
       payment.record_type !== 'plan' && inMonth(payment.pay_date,month)).map(payment => ({contract,payment})))
     .sort((a,b) => b.payment.pay_date.localeCompare(a.payment.pay_date));
   const plans = (S.collections ?? contracts).filter(contract => activeContract(contract) && inScope(contract))
     .flatMap(contract => collectionTasks(contract,today));
-  const tasks = [...active.map(o => opportunityTask(o,today,month)).filter(Boolean),...plans].sort(compareTasks);
+  const tasks = [...active.map(o => opportunityTask(o,today,month)).filter(Boolean),...paused.filter(inScope).map(o=>({...opportunityTask(o,today,month),reason:'搁置商机到期复查：'+(o.next_action||'确认恢复条件')})),...plans].sort(compareTasks);
   return {month,owner,owners,active,expected,signed,receipts,tasks};
 }

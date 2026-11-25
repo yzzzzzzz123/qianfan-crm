@@ -1,4 +1,4 @@
-import {all} from '../database.mjs';
+import {all,one} from '../database.mjs';
 import {today} from '../domain.mjs';
 import {effectiveContractFinancials} from '../contract-financials.mjs';
 import {qfcrmSourceFields} from '../qfcrm-source-fields.mjs';
@@ -37,20 +37,31 @@ export function receiptMarginLedger(db,month){
     const split=inputs.split(c),services=split.items.filter(i=>i.kind!=='标品'&&i.amount>0);
     const serviceConfirmed=services.every(isServiceItem);
     const productRate=financials.product_margin_rate;
-    const productKnown=Number.isFinite(productRate)&&productRate>=0&&productRate<=1;
+    const productKnown=Number.isFinite(productRate)&&productRate<=1;
     // An imported explicit rate is authoritative until its item fingerprint is
     // invalidated. A rate derived from item margins keeps the original fraction
     // so e.g. 3 cents × (1/6) rounds to 1 cent rather than a floating-point zero.
-    const productRatio=productKnown?(financials.source_items_edited===false?rateRatio(productRate):known(financials.product_margin)&&financials.product_amount>0?[financials.product_margin,financials.product_amount]:rateRatio(productRate)):null;
-    const serviceKnown=known(financials.service_margin)&&known(financials.service_amount)&&financials.service_amount>0;
+    const productRatio=productRate<0?[0,1]:productKnown?(financials.source_items_edited===false?rateRatio(productRate):known(financials.product_margin)&&financials.product_amount>0?[financials.product_margin,financials.product_amount]:rateRatio(productRate)):null;
+    const serviceKnown=Number.isSafeInteger(financials.service_margin)&&known(financials.service_amount)&&financials.service_amount>0;
     let cumulativeProduct=0,cumulativeService=0,productGross=0,serviceGross=0;
     const undated=paid.filter(p=>p.status==='已到账'&&!p.pay_date);
     let blockingReceipt=undated.length?receiptRef(undated[0],'receipt_date_missing'):null;
     const dated=paid.filter(p=>p.status==='已到账'&&p.pay_date&&p.pay_date<=day);
+    const refunds=all(db,'SELECT r.*,p.created_at receipt_created FROM payment_refunds r JOIN payments p ON p.id=r.receipt_id WHERE p.contract_id=? AND r.voided_at IS NULL ORDER BY r.refund_date,r.id',c.id);
+    const appliedRefunds=new Set();
     for(const p of dated){
+      for(const refund of refunds){
+        if(appliedRefunds.has(refund.id)||refund.refund_date>p.pay_date||refund.refund_date===p.pay_date&&p.id<=refund.recorded_after_payment_id)continue;
+        cumulativeProduct=Math.max(0,cumulativeProduct-refund.product_amount);
+        cumulativeService=Math.max(0,cumulativeService-refund.amount+refund.product_amount);
+        if(productKnown)productGross=roundedRatio(cumulativeProduct,...productRatio);
+        if(serviceKnown)serviceGross=roundedRatio(cumulativeService,Math.max(0,financials.service_margin),financials.service_amount);
+        appliedRefunds.add(refund.id);
+      }
       const diagnostics=[],priorReceipt=blockingReceipt;
       const addIssue=(code,message,extra)=>diagnostics.push({code,message,...extra});
-      const dateConflict=c.sign_date>day||p.pay_date<c.sign_date;
+      const verified=one(db,'SELECT 1 FROM receipt_verifications WHERE receipt_id=? AND pay_date=? AND sign_date=?',p.id,p.pay_date,c.sign_date);
+      const dateConflict=c.sign_date>day||p.pay_date<c.sign_date&&!verified;
       let exceedsSplit=false;
       let product=p.product_amount,service=null,pg=null,sg=null;
       if(dateConflict){
@@ -76,12 +87,13 @@ export function receiptMarginLedger(db,month){
             else if(productKnown){const next=roundedRatio(cumulativeProduct,...productRatio);pg=next-productGross;productGross=next;}
             else addIssue('margin_missing','产品毛利率缺失，产品回款毛利待核对');
             if(service===0)sg=0;
-            else if(serviceConfirmed&&serviceKnown){const next=roundedRatio(cumulativeService,financials.service_margin,financials.service_amount);sg=next-serviceGross;serviceGross=next;}
+            else if(serviceConfirmed&&serviceKnown){const next=roundedRatio(cumulativeService,Math.max(0,financials.service_margin),financials.service_amount);sg=next-serviceGross;serviceGross=next;}
             else if(!serviceConfirmed)addIssue('contract_items_incomplete','服务分类待核对：仅定开、运维属于开发运维；实施、交付及未分类不自动计提');
             else addIssue('team_service_margin_missing','服务毛利或服务金额缺失，团队服务回款毛利待核对');
           }
         }
       }
+      if(financials.product_margin<0||financials.service_margin<0)addIssue('loss_zero_commission','合同已确认亏损，亏损部分按零提成计算',{pending:false});
       if(!p.pay_date.startsWith(month))continue;
       rows.push({payment_id:p.id,contract_id:c.id,contract_no:c.contract_no,contract_name:c.name,sales_id:c.owner_id,sign_date:c.sign_date,terminated_at:c.terminated_at,date:p.pay_date,amount:p.amount,product_amount:product,service_received:service,
         product_margin_rate:productKnown?productRate:null,service_margin_rate:serviceKnown?financials.service_margin/financials.service_amount:null,

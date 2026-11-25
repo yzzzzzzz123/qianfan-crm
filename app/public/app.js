@@ -1,3 +1,7 @@
+import {createSalesMapController} from './modules/sales-map.js';
+import {mountAddressEditor,mapConfigForm} from './modules/sales-map-address.js';
+import {syncMonthAdjustment} from './modules/commission-month-closures.js';
+import {closureFormTypes} from './modules/business-closure.js';
 import {createPresenceController} from './modules/developer-presence.js';
 import {canManageContractData} from './modules/contract-access.js';
 import {expenseWorkspace,expenseForm,expenseRequest} from './modules/contract-expenses.js';
@@ -66,6 +70,7 @@ installProfitEditors();
 bindIntakeUpload();
 installTablePanning();
 bindMaintenanceActions(()=>S);
+let addressEditorCleanup=()=>{};
 let S = null;
 let current = "workbench";
 const routeState = {};
@@ -117,11 +122,14 @@ async function showRecycle(filters={}){recycleFilters=filters;const query=new UR
 async function showRecyclePreview({type,id}){const data=await api('/records/recycle/preview?'+new URLSearchParams({type,id}));openHtml(recyclePreviewForm(S,data));}
 async function showReview(){const data=await api('/data-review');openHtml(reviewList(S,data,[...reviewChanges.values()]),true);}
 const livePresence=createPresenceController({getState:()=>S,getPage:()=>current,api});
+const salesMapController=createSalesMapController({api,toast,openCustomer:id=>openPanel('customer',id),editAddress:id=>openForm('sales-map-address',id),recordFollowup:id=>openForm('sales-map-followup',id)});
 function content() {
+  salesMapController.destroy();
   minutesController.beforeRender();
   const main = document.querySelector("#content");
   main.dataset.view = current;
   main.innerHTML = renderPage(S, getP());
+  if(current==='sales-map')salesMapController.mount(main.querySelector('.sales-map'),S,getP());
   void minutesController.mountFilters();
   if(current==='intake')restoreIntakeUpload();
   livePresence.mount();
@@ -217,6 +225,7 @@ setInterval(async()=>{
   finally{profilePolling=false;}
 },5000);
 function openHtml(html, drawer = false) {
+  addressEditorCleanup();addressEditorCleanup=()=>{};
   dialog.className = drawer ? "drawer" : "form-dialog";
   dialog.innerHTML = html;
   const reviewRoot=dialog.querySelector('.review-workspace');if(reviewRoot)mountReviewList(reviewRoot);
@@ -248,6 +257,8 @@ function openPanel(type, id, options={}) {
   }
 }
 const compactBusinessForms = new Set([
+  'sales-map-address','sales-map-config','sales-map-followup',
+  'commission-month-close','commission-month-adjust',
   'customer', 'edit-customer', 'customer-level', 'customer-transfer', 'contact', 'edit-contact',
   'opportunity', 'edit-opportunity', 'opportunity-stage', 'activity', 'activity-event-edit', 'activity-legacy-edit',
   'quote', 'payment', 'payment-plan-create', 'collection-receive', 'payment-maintain', 'payment-plan',
@@ -262,6 +273,10 @@ document.addEventListener('toggle',event=>{
 function openForm(type, id = "", quarter = "") {
   formReturn = panel?{...panel,scrollTop:dialog.scrollTop,...customerSections()}:null;
   openHtml(formContent(S, type, id, quarter), false);
+  const versionRecord=['contract-meta','contract-maintain','contract-items','contract-project','contract-terminate'].includes(type)?S.contracts.find(c=>c.id===Number(id)):type==='edit-customer'?S.customers.find(c=>c.id===Number(id)):type==='edit-opportunity'?S.opportunities.find(o=>o.id===Number(id)):null;
+  if(versionRecord?.version){const hidden=document.createElement('input');hidden.type='hidden';hidden.name='expected_version';hidden.value=versionRecord.version;dialog.querySelector('form')?.append(hidden);}
+  if(closureFormTypes.has(type))dialog.querySelector('form')?.classList.add('compact-business-form');
+  if(['customer','edit-customer','sales-map-address'].includes(type))addressEditorCleanup=mountAddressEditor(dialog.querySelector('form'),S,{api,toast})||(()=>{});
   if(['contract','contract-meta','contract-maintain'].includes(type))mountContractOpportunities(dialog.querySelector('form'),S);
   if(['contract-maintain','contract-items'].includes(type)){
     const form=dialog.querySelector('form'),record=S.contracts.find(c=>c.id===Number(id));
@@ -367,6 +382,8 @@ async function openCommissionIssue(el){
     if(code==='receipt_date_missing'){
       openForm('payment-maintain',receipt.id);
       dialog.querySelector('[name="pay_date"]')?.focus();
+    }else if(code==='receipt_date_conflict'){
+      openForm('payment-advance',receipt.id);
     }else if(code==='receipt_split_missing'){
       openForm('payment-allocation',receipt.id);
       dialog.querySelector('[name="product_amount"]')?.focus();
@@ -561,6 +578,7 @@ document.addEventListener("click", async (e) => {
       commissionPeriod=action==='commission-current-period'?currentCommissionPeriod(selected,S.today):shiftCommissionPeriod(selected,action==='commission-previous-period'?-1:1);
       await reload();return;
     }
+    if(action==='performance-toggle-filters'){getP().performanceFiltersOpen=!getP().performanceFiltersOpen;content();return;}
     if(action==='commission-issue'){await openCommissionIssue(el);return;}
     if(action==='commission-management-detail'){
       const heading=document.querySelector('.commission-management h2');
@@ -601,6 +619,11 @@ document.addEventListener("click", async (e) => {
       finally{if(el.isConnected)el.disabled=false;}return;
     }
     if(action==='archive-contract'){if(!canManageContractData(S))throw new Error('当前角色不能确认合同签署');openForm('archive-contract',id);return;}
+    if(action==='sales-map-config'){if(S.actor.role!=='admin')return;const config=await api('/sales-map/config');panel=null;formReturn=null;openHtml(mapConfigForm(S,config));dialog.querySelector('form')?.classList.add('compact-business-form');return;}
+    if(['sales-map-address','sales-map-followup'].includes(action)){openForm(action,id);return;}
+    if(action==='sales-map-customer'){const c=S.customers.find(c=>c.id===Number(id));dialog.close();panel=null;formReturn=null;navigate('sales-map',{mapDemo:false,mapSelected:Number(id),mapMode:'all',mapQ:'',mapArea:null,mapClusterIds:null,mapScope:S.actor.role==='admin'&&c?.owner_id!==S.actor.id?'team':'mine',mapOwner:''});return;}
+    if(['commission-month-close','commission-month-adjust','commission-month-history'].includes(action)){openForm(action,id);return;}
+    if(closureFormTypes.has(action)){openForm(action,id,el.dataset.entity||'opportunity');return;}
     if(action==='payment-allocation'){openForm('payment-allocation',id);return;}
     if(action==='record-attachment'){downloadFile(await api('/attachments/'+id));return;}
     if(Object.hasOwn(manualCreateActions,action)){openForm(manualCreateActions[action],id||'');return;}
@@ -866,10 +889,22 @@ document.addEventListener("submit", async (e) => {
       await login(b);
       return;
     }
+    if(type==='sales-map-followup'){const opportunity=Number(b.opportunity_id);openForm('activity',opportunity);const field=dialog.querySelector('[name=activity_type]');if(field){field.value='现场拜访';field.dispatchEvent(new Event('change',{bubbles:true}));}return;}
     let path = "",
       method = "POST",
       body = b;
     let returnTo = formReturn;
+    if(type==='sales-map-config'){path='/sales-map/config';body={js_key:b.js_key,security_code:b.security_code,web_key:b.web_key,enabled:b.enabled==='on'};returnTo=null;getP().mapDemo=false;}
+    if(type==='sales-map-address'){path='/customers/'+id+'/map-location';body={...b,map_version:Number(b.map_version)};returnTo=formReturn;}
+    if(['commission-month-close','commission-month-adjust'].includes(type)){path=type==='commission-month-close'?'/commissions/month-close':'/commissions/month-adjust';body={...b,sales_id:Number(id),acknowledged:b.acknowledged==='on'};returnTo=null;}
+    if(type==='payment-advance'){path='/payments/'+id+'/verify-advance';body.confirmed=b.confirmed==='on';}
+    if(type==='payment-refund')path='/payments/'+id+'/refunds';
+    if(type==='refund-void'){path='/refunds/'+id+'/void';body.confirmed=b.confirmed==='on';}
+    if(type==='contract-renewal')path='/contracts/'+id+'/renewal-resolution';
+    if(type==='followup-opportunity')path='/opportunities/'+id+'/followup-opportunity';
+    if(type==='business-task-new'){path='/business-tasks';body.entity_id=Number(b.entity_id);}
+    if(type==='business-task-result'){path='/business-tasks/'+id;method='PATCH';body.version=Number(b.version);}
+
     if(type==='win-report-retry'){
       path=`/opportunities/${Number(b.opportunity_id)}/win-report/${id}/retry`;
       body={confirmed_not_delivered:b.confirmed_not_delivered==='on'};
@@ -970,7 +1005,7 @@ document.addEventListener("submit", async (e) => {
       body={both_stamped:b.both_stamped==='on',...(b.archive_attachment_id?{archive_attachment_id:Number(b.archive_attachment_id)}:{}),...(file?{file}:{})};
     }
     if(type==='contract-upload'){path='/contracts/'+id+'/attachments';const file=await contractFile(form);if(!file)throw new Error('请选择要上传的合同附件');body={file};returnTo={...(formReturn||{type:'contract',id}),tab:'attachments',scrollTop:0};}
-    if(type==='contract-terminate'){path='/contracts/'+id+(canManageContractData(S)?'/termination':'/termination-request');body={reason:b.reason,...(canManageContractData(S)?{decision:b.decision||'approved',confirmed:b.confirmed==='on'}:{})};returnTo={...(formReturn||{type:'contract',id}),tab:'overview',scrollTop:0};}
+    if(type==='contract-terminate'){path='/contracts/'+id+(canManageContractData(S)?'/termination':'/termination-request');body={reason:b.reason,termination_receivable:b.termination_receivable,promise_date:b.promise_date,...(canManageContractData(S)?{decision:b.decision||'approved',confirmed:b.confirmed==='on'}:{})};returnTo={...(formReturn||{type:'contract',id}),tab:'overview',scrollTop:0};}
     if (type === "receive-payment") path = "/payments/" + id + "/receive";
     if (type === "edit-contract") {
       path = "/contracts/" + id;
@@ -1022,6 +1057,9 @@ document.addEventListener("submit", async (e) => {
     if(['contract-maintain','contract-items','contract-meta','contract-delete','payment-maintain','payment-allocation','item-margin'].includes(type)&&canManageContractData(S)){body.data_correction=true;}
     if(type==='item-margin'){delete body.amount;delete body.margin_percent;}
     if(type==='admin-record'){path=b.path;method=b.method;body={reason:b.reason,confirmed:b.confirmed==='on'};returnTo=null;}
+    if(b.expected_version!==undefined)body.expected_version=Number(b.expected_version);
+    if(type==='target'&&[b.month_1,b.month_2,b.month_3].some(v=>v!==undefined&&v!=='')&&![b.month_1,b.month_2,b.month_3].every(v=>v!==undefined&&v!==''))throw new Error('请完整填写三个月目标，或全部留空按季度均分');
+    if(type==='target'&&[b.month_1,b.month_2,b.month_3].every(v=>v!==undefined&&v!==''))body.monthly_amounts=[b.month_1,b.month_2,b.month_3];
     const result = await api(path, { method, body, key: form.dataset.key });
     const showSavedDetail=dialog.open&&dialog.contains(form);
     if(showSavedDetail){dialog.close();panel=null;formReturn=null;}
@@ -1031,6 +1069,7 @@ document.addEventListener("submit", async (e) => {
       toast("保存已成功，但列表刷新失败；请点击刷新重新读取。", true);
       return;
     }
+    if(type==='followup-opportunity')returnTo={type:'opportunity',id:result.id};
     if (type === "customer") returnTo = { type: "customer", id: result.id };
     if (type === "opportunity")
       returnTo = { type: "opportunity", id: result.id };
@@ -1126,6 +1165,7 @@ document.addEventListener("change", async (e) => {
     document.querySelector('.opportunity-sort-picker summary')?.focus({preventScroll:true});
     return;
   }
+  if(e.target.matches('form[data-form="commission-month-adjust"] [name="mode"]'))syncMonthAdjustment(e.target.form);
   if(e.target.matches('form[data-form="payment"] [name="status"],form[data-form="payment-maintain"] [name="status"],form[data-form="payment-maintain"] [name="amount"]'))syncPaymentFields(e.target.form);
   if(e.target.matches('form[data-form="payment"] [name="contract_id"]'))syncPaymentContext(e.target.form);
   if(e.target.matches('form[data-form="target"] [name="user_id"],form[data-form="target"] [name="quarter"]'))syncTargetForm(e.target.form,S);
@@ -1402,3 +1442,5 @@ try {
 }
 
 document.addEventListener('keydown',e=>{const row=e.target.closest('tr.record-row');if(row===e.target&&['Enter',' '].includes(e.key)){e.preventDefault();row.click();}});
+
+dialog.addEventListener('close',()=>{addressEditorCleanup();addressEditorCleanup=()=>{};});

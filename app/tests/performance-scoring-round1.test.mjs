@@ -29,13 +29,13 @@ test('北京时间月份统一：UTC月末创建归入次月，纯日期历史�
   assert.equal(oct.process.raw,0);assert.equal(nov.process.funnelCount,1);assert.equal(nov.process.quote,1);assert.equal(nov.score_ledger.filter(x=>x.category==='quote'&&x.counted).length,1);
 });
 
-test('报价依据和计分同源：同日事件保留不计分说明，多份报价记录政策保持原状',()=>{
+test('报价依据和计分同源：同日事件保留不计分说明，同日多份报价保留记录且只计最后一版',()=>{
   const opps=[{id:1,owner_id:2,created_at:'2025-01-01',amount:10000000}];
   const events=[1,2].map(id=>({id,activity_id:1,opportunity_id:1,user_id:2,credited_user_id:2,activity_type:'对客报价',activity_date:'2025-10-15'}));
   const a=processLedger(opps,events,[],2,month);
   assert.equal(a.process.quote,1);assert.equal(a.category_scores.find(x=>x.key==='quote').record_count,2);assert.equal(a.score_ledger.filter(x=>x.counted).length,1);assert.match(a.score_ledger.find(x=>!x.counted).reason,/不重复计分/);
   const quotes=[1,2].map(id=>({id,user_id:2,opportunity_id:1,created_at:'2025-10-15T12:00:00Z'}));
-  const b=processLedger(opps,events,quotes,2,month);assert.equal(b.process.quote,2);assert.equal(b.score_ledger.filter(x=>x.kind==='activity'&&x.counted).length,0);
+  const b=processLedger(opps,events,quotes,2,month);assert.equal(b.process.quote,1);assert.equal(b.score_ledger.filter(x=>x.kind==='activity'&&x.counted).length,0);
 });
 
 test('商机移交和归档保留发生时贡献，原销售仅能看到本人历史事件而非接手者后续内容',async t=>{

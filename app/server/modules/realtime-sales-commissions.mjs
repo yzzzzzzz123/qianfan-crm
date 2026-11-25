@@ -43,12 +43,12 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
       for(const receipt of actual){
         const {items,diagnostics:ledgerDiagnostics,...proof}=receipt;evidence.push(proof);
         const diagnostics=ledgerDiagnostics.filter(i=>i.code!=='team_service_margin_missing');
-        for(const diagnostic of diagnostics)issue(contract,diagnostic.code,diagnostic.message,receiptDiagnosticDetails(receipt,diagnostic,contract.sign_date));
+        for(const diagnostic of diagnostics)issue(contract,diagnostic.code,diagnostic.message,{...receiptDiagnosticDetails(receipt,diagnostic,contract.sign_date),pending:diagnostic.pending??true});
         if(receipt.source_basis)issue(contract,'source_split','合同明细尚待补齐，当前仅按已核验来源暂算');
         const append=(component,base,rows)=>{
           if(base===null){const reason=component==='product'?'产品回款毛利依据待补齐':'开发运维实际回款依据待补齐';unresolvedLine(contract,component,reason);if(component==='product')productIncomplete=true;else serviceIncomplete=true;return;}
           if(base===0)return;
-          const result=allocate(base,rows).map(i=>({...i,contract_name:contract.name,owner_id:user.id,component,provisional:!!receipt.source_basis}));
+          const result=allocate(base,rows).map(i=>({...i,payment_id:receipt.payment_id,contract_name:contract.name,owner_id:user.id,component,provisional:!!receipt.source_basis}));
           (component==='product'?productBases:serviceBases).push(...result);
         };
         if(!receipt.allocation_valid){unresolvedLine(contract,'unknown',diagnostics.map(i=>i.message).join('；')||'本笔到账依据待补齐');productIncomplete=true;serviceIncomplete=true;continue;}
@@ -85,7 +85,7 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
         if(entitlement!==null)allocated+=entitlement;
         const pendingReason=rate!==null?null:!grade?'当月绩效等级尚未确定，相关金额待完善':'当前档位提成比例待核实';
         if(pendingReason)issue({id:i.contract_id,name:i.contract_name},rate===null&&!grade?'performance_missing':'rate_missing',pendingReason,{component});
-        lines.push({item_id:i.id,contract_id:i.contract_id,contract_name:i.contract_name,owner_id:user.id,kind:i.kind,product:i.name,component,base:i.base,rebate_rate:i.rate,rate,entitlement,amount:entitlement,known:rate!==null&&!provisional&&!i.provisional,amount_pending:rate===null,provisional:provisional||!!i.provisional,...(tier?{tier,tier_scope:tier.scope}:{}),...(pendingReason?{pending_reason:pendingReason}:{})});
+        lines.push({item_id:i.id,contract_id:i.contract_id,contract_name:i.contract_name,owner_id:user.id,kind:i.kind,product:i.name,component,base:i.base,payment_id:i.payment_id,rebate_rate:i.rate,rate,entitlement,amount:entitlement,known:rate!==null&&!provisional&&!i.provisional,amount_pending:rate===null,provisional:provisional||!!i.provisional,...(tier?{tier,tier_scope:tier.scope}:{}),...(pendingReason?{pending_reason:pendingReason}:{})});
       }
       return rows.length&&rate===null?null:allocated;
     }

@@ -25,6 +25,7 @@ export function createApp({
   companyProfileLocalAutomation,
   minutesOptions,
   winReportOptions,
+  salesMapOptions,
   deployment='local',
   localIdentitySwitch = false,
   developerIdentitySwitch = localIdentitySwitch,
@@ -51,7 +52,7 @@ export function createApp({
   }
   if (demo) seedDemo(db);
   if(!/^\/(?:[a-zA-Z0-9_-]+\/)*$/.test(basePath)){db.close();throw new Error('访问路径须为以斜线开头和结尾的固定路径');}
-  const service = createService(db, { demo, secure, publicOrigin, identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions, winReportOptions, deployment, developerIdentitySwitch, basePath });
+  const service = createService(db, { demo, secure, publicOrigin, identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions, winReportOptions, salesMapOptions:{configFile:filename===':memory:'?null:path.join(path.dirname(path.resolve(filename)),'private',path.basename(filename)+'.amap.json'),...salesMapOptions}, deployment, developerIdentitySwitch, basePath });
   const server = http.createServer(async (req, res) => {
     const headers = {
       "X-Content-Type-Options": "nosniff",
@@ -88,6 +89,7 @@ export function createApp({
         const r = await service.handle(req, url.pathname, req.method, body);
         if (r.cookie) headers["Set-Cookie"] = r.cookie;
         if(r.redirect) {res.writeHead(303,{...headers,Location:r.redirect});res.end();return;}
+        if(r.raw!==undefined){res.writeHead(200,{...headers,'Content-Type':r.mime});res.end(r.raw);return;}
         if(r.audio){
           const mediaHeaders={'Content-Type':r.audio.headers.get('content-type')||'application/octet-stream'};
           for(const name of ['content-length','content-range','accept-ranges']){const value=r.audio.headers.get(name);if(value)mediaHeaders[name]=value;}
@@ -105,6 +107,7 @@ export function createApp({
         throw new AppError("请求方法不支持", 405);
       let relative;
       try {relative=decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname);}catch{throw new AppError('网址编码无效',400);}
+      if(relative==='/sales-map-frame.html'){headers['X-Frame-Options']='SAMEORIGIN';headers['Content-Security-Policy']="default-src 'self'; script-src 'self' https://webapi.amap.com https://*.amap.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.amap.com https://*.autonavi.com; connect-src 'self' https://*.amap.com https://*.autonavi.com; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";}
       const full = path.resolve(root, "public", "." + relative);
       if (!full.startsWith(path.join(root, "public") + path.sep))
         throw new AppError("无权访问", 403);

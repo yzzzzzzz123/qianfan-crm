@@ -44,7 +44,8 @@ test('退出当前业务的合同保留原件、行项和回款，排除当前�
  assert.deepEqual(all(f.db,'SELECT * FROM contract_items WHERE contract_id=?',contract.id),items);
  assert.deepEqual(all(f.db,'SELECT * FROM payments WHERE contract_id=?',contract.id),payments);
  const retained=one(f.db,'SELECT * FROM contracts WHERE id=?',contract.id);
- for(const [key,value] of Object.entries(original))if(key!=='retired_at')assert.equal(retained[key],value,key);
+ for(const [key,value] of Object.entries(original))if(!['retired_at','version'].includes(key))assert.equal(retained[key],value,key);
+ assert.equal(retained.version,original.version+1);
  assert.equal((await f.request('/payments',{actor,method:'POST',body:{contract_id:contract.id,amount:1,status:'待到账',promise_date:'2026-12-31'}})).status,410);
  assert.equal((await f.request('/contracts/'+contract.id,{actor,method:'PATCH',body:{name:'不得改历史原件',reason:'测试'}})).status,410);
  const active={amount:100,sign_date:'2026-11-01',lifecycle:'历史登记',outstanding:100,payments:[]};

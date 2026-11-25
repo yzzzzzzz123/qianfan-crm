@@ -160,3 +160,19 @@
 .commission-receipt-total strong{font-size:17px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .commission-receipt-total small{margin-left:auto;color:var(--muted);font-size:11px}
 @media(max-width:700px){.commission-receipt-total{margin:0 16px 14px;gap:5px 9px}.commission-receipt-total small{flex-basis:100%;margin-left:0}}
+
+.commission-month-controls { border-top:1px solid #e0e8f3; padding:16px 20px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+.commission-month-controls > div:first-child { display:flex; flex-wrap:wrap; gap:8px; align-items:center; color:#617796; font-size:13px; }
+.commission-month-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.commission-month-change { flex-basis:100%; color:#9b5b14; margin:0; background:#fff7ec; border-radius:6px; padding:10px; }
+.commission-close-amounts { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
+.commission-close-amounts > div { display:grid; gap:8px; border:1px solid #dce7f5; border-radius:8px; padding:14px; }
+.commission-close-amounts b { font-size:22px; }
+.commission-close-amounts .is-total { background:#edf5ff; }
+.commission-month-history { padding:18px 0; border-bottom:1px solid #e0e8f3; }
+.commission-month-history > div { display:flex; gap:16px; justify-content:space-between; }
+.commission-month-history p { margin:8px 0; }
+.commission-month-history small { color:#617796; }
+@media(max-width:600px){.commission-month-controls{padding:14px}.commission-month-actions{width:100%}.commission-month-history > div{flex-direction:column;gap:6px}}
+
+.commission-toolbar-closure {display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;}

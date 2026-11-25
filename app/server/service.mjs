@@ -1,3 +1,5 @@
+import {createSalesMap} from './modules/sales-map.mjs';
+import {handleBusinessClosure} from './modules/business-closure.mjs';
 import {createPresence} from './modules/presence.mjs';
 import {canManageContractData,assertContractDataAccess,isContractCorrectionRoute} from './contract-access.mjs';
 import {handleContractExpenses,readContractExpenses} from './modules/contract-expenses.mjs';
@@ -17,7 +19,8 @@ import { handleContracts } from "./modules/contracts.mjs";
 import { handlePayments } from "./modules/payments.mjs";
 import { handleTeam } from "./modules/team.mjs";
 import { handleSettings } from "./modules/settings.mjs";
-import { handleIncentives } from "./modules/incentives.mjs";
+import {closedSalesInputs,assertClosedSalesInputs} from './modules/commission-month-closures.mjs';
+import { handleIncentives,commissionPreview } from "./modules/incentives.mjs";
 import { createDingTalk } from './dingtalk.mjs';
 import { handleSetup } from './modules/setup.mjs';
 import { renderDocument } from './modules/documents.mjs';
@@ -36,7 +39,7 @@ import {createWinReports,handleWinReports} from './win-reports.mjs';
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 export function createService(
   db,
-  { demo = false, secure = false, publicOrigin = "", identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions={}, winReportOptions={}, deployment='local', localIdentitySwitch = false, developerIdentitySwitch = localIdentitySwitch, basePath = '/' } = {},
+  { demo = false, secure = false, publicOrigin = "", identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions={}, winReportOptions={}, salesMapOptions={}, deployment='local', localIdentitySwitch = false, developerIdentitySwitch = localIdentitySwitch, basePath = '/' } = {},
 ) {
   const auth = createAuth(db, { demo, secure, basePath });
   const presence = createPresence(db);
@@ -112,12 +115,19 @@ export function createService(
   const companyProfileQueue={...profileQueue,...profileWorker};
   const queueSummary=()=>({...profileQueue.summary(),configured:!!companyProvider.configured,automatic:profileWorker.automatic});
   const contractAnalysis=createContractAnalysis({db,ai,scoped,audit});
+  const salesMap=createSalesMap({db,scoped,audit,env:demo?{}:process.env,...salesMapOptions});
   const state = (actor, options = {}) => {
     const value={...buildState({ db, getRules, demo, ding, ai, minutes, ...options }, actor),minutes:actor.role==='pm'?null:{...minutes.summary(actor),...minutes.list(actor)}};
+    value.customers=salesMap.decorate(value.customers);
+    value.map_service=salesMap.describe();
     value.customers=value.customers.map(c=>({...c,...(!c.shared?{company_profile:{...companyProfiles.read(c),job:profileQueue.read(c.id)}}:{})}));
     value.company_profiles=actor.role==='admin'?queueSummary():{configured:!!companyProvider.configured,automatic:profileWorker.automatic};
     value.contracts=value.contracts.map(c=>({...c,...(actor.role!=='pm'?{contract_analysis:contractAnalysis.describe(c.id,actor)}:{})}));
     value.ai.salesAdvice={configured:!!salesAI.configured,model:salesAI.model||'deepseek-v4-1-flash'};
+    const visibleContracts=new Set(value.contracts.map(c=>c.id)),visibleOpportunities=new Set(value.opportunities.map(o=>o.id));
+    value.business_tasks=db.prepare('SELECT t.*,u.name assigned_name FROM business_tasks t JOIN users u ON u.id=t.assigned_to ORDER BY t.status,t.due_date,t.id').all()
+      .filter(t=>(t.entity==='contract'?visibleContracts:visibleOpportunities).has(t.entity_id)&&(actor.role==='admin'||t.assigned_to===actor.id||t.created_by===actor.id));
+    value.monthly_targets=db.prepare('SELECT * FROM monthly_targets').all().filter(t=>actor.role==='admin'||t.user_id===actor.id);
     if(actor.role==='admin'){
       value.win_reports=winReports.summary();
       value.opportunities=value.opportunities.map(o=>({...o,win_report:winReports.describe(o.id)}));
@@ -125,6 +135,8 @@ export function createService(
     return value;
   };
   const handlers = [
+    context=>salesMap.mutate(context),
+    handleBusinessClosure,
     handleWinReports,
     handleDataReview,
     handleContractExpenses,
@@ -145,6 +157,13 @@ export function createService(
     if(path==='/api/minutes/personal/import'&&method==='POST')return minutes.mutate(actor,'personal-import',null,b,minutesPrepared);
     const minutesRoute=path.match(/^\/api\/minutes\/(start|authorizations\/([a-f0-9-]{36})\/(confirm|cancel|retry)|sources\/([a-f0-9-]{36})\/(disconnect)|records\/(\d+)\/(association|refresh|speaker-insights|quality|transcript))$/);
     if(minutesRoute&&method==='POST')return minutes.mutate(actor,minutesRoute[1]==='start'?'start':minutesRoute[3]||minutesRoute[5]||minutesRoute[7],minutesRoute[2]||minutesRoute[4]||minutesRoute[6],b,minutesPrepared);
+    if(b.expected_version!==undefined){
+      const recordRoute=path.match(/^\/api\/(contracts|customers|opportunities)\/(\d+)(?:\/(?:maintenance|termination|termination-request))?$/);
+      assert(recordRoute,'版本校验入口无效');
+      const record=scoped(recordRoute[1],recordRoute[2],actor);
+      assert(Number(b.expected_version)===record.version,'资料已由其他页面更新，请重新打开核对后保存',409);
+      b={...b};delete b.expected_version;
+    }
     if(b.data_correction!==undefined){if(actor.role!=='admin'){assertContractDataAccess(actor);assert(isContractCorrectionRoute(path),'当前角色不能修正此类资料',403);}assert(b.data_correction===true,'修正标志无效');text(b.reason,'资料修正原因',1000);}
     const context = {
       path,
@@ -162,6 +181,7 @@ export function createService(
       mutate,
       state,
       companyProfiles,
+      salesMap,
       winReports,
     };
     for (const handleModule of handlers) {
@@ -222,6 +242,7 @@ export function createService(
       actor={...user,_request_id:operator._request_id,...(user.id!==operator.id?{_operator_id:operator.id}:{})};
     }
     if (method === "GET") {
+      const mapResult=await salesMap.read(path,new URL(req.url||path,'http://localhost').searchParams,actor);if(mapResult)return mapResult;
       if(path==='/api/company-profiles/status'){admin(actor);return {body:queueSummary()};}
       const params=new URL(req.url||path,'http://localhost').searchParams;
       const customerTransfer=path.match(/^\/api\/customers\/(\d+)\/transfer-preview$/);
@@ -421,7 +442,9 @@ export function createService(
         return mutationResponse(existing,'重复操作编号对应不同内容');
       }
       if(path.startsWith('/api/minutes/'))recheck();
+      const closedInputs=closedSalesInputs(db,actor,commissionPreview,getRules);
       const result = intake ? (intake.existingId?{id:intake.existingId,message:'相同资料已有接收记录，未重复调用AI或写入业务'}:saveIntake({db,insert,update,actor,admin,scoped,audit,state,mutate,getRules},b,intake)) : mutate(path, method, b, actor,minutesPrepared);
+      assertClosedSalesInputs(db,actor,closedInputs,commissionPreview,getRules);
       run(
         db,
         "INSERT INTO mutations VALUES(?,?,?,?)",

@@ -1,3 +1,5 @@
+import {monthCloseControl,monthCloseToolbar} from './commission-month-closures.js';
+import {cashMovements} from './contract-cash.js';
 import {policyMatrix} from './commission-policy.js';
 import {commissionIssues, isCommissionPending, isMonthlyManagement, commissionBasisLabel, selectCommissionRows, commissionIssueRows, selectCommissionHistory} from './commission-view-model.js';
 import { esc, plainMoney, badge, actionButton as button, sectionHead, empty, input, textarea, select, formShell, userName } from '../ui.js';
@@ -24,12 +26,13 @@ function periodControl(S,data){
   return `<div class="commission-period-controls">${mode==='month'?'':`<label>计算口径<select id="commission-period-mode" aria-label="提成周期类型"><option value="month" ${monthly?'selected':''}>月度</option><option value="history" ${monthly?'':'selected'}>${mode==='year'?'原年度口径':'原季度口径'}</option></select></label>`}<label>${monthly?'计算月份':'计算周期'}${monthly?`<input id="commission-period" type="month" value="${esc(selected)}" aria-label="计算月份">`:`<select id="commission-period" aria-label="计算周期">${options.map(v=>`<option value="${v}" ${selected===v?'selected':''}>${esc(periodLabel(v))}</option>`).join('')}</select>`}</label></div><div class="commission-period-steps" aria-label="切换计算周期">${button('上一期','commission-previous-period','','secondary')}${button('下一期','commission-next-period','','secondary')}${button(monthly?'本月':mode==='year'?'本年':'本季度','commission-current-period','','secondary')}</div>`;
 }
 function viewFilters(S,P){
-  const status=['all','pending','calculated'].includes(P.commissionStatus)?P.commissionStatus:'all';
-  return `<div class="filterbar commission-view-filters"><label>状态<select id="commission-status" aria-label="提成计算状态">${[['all','全部状态'],['pending','待完善 / 暂算'],['calculated','已计算']].map(([v,n])=>`<option value="${v}" ${v===status?'selected':''}>${n}</option>`).join('')}</select></label><label class="commission-search-label"><span class="sr-only">搜索销售、合同或提示</span><input id="commission-search" type="search" value="${esc(P.commissionQ||'')}" placeholder="搜索销售、合同或提示" aria-label="搜索销售、合同或提示" autocomplete="off"></label>${S.actor.role==='admin'?ownerOptions(S,P.owner):''}</div>`;
+  const status=['all','pending','calculated','closed','unclosed'].includes(P.commissionStatus)?P.commissionStatus:'all';
+  return `<div class="filterbar commission-view-filters"><label>状态<select id="commission-status" aria-label="提成计算状态">${[['all','全部状态'],['pending','待完善 / 暂算'],['calculated','已计算'],['unclosed','未封账'],['closed','已封账']].map(([v,n])=>`<option value="${v}" ${v===status?'selected':''}>${n}</option>`).join('')}</select></label><label class="commission-search-label"><span class="sr-only">搜索销售、合同或提示</span><input id="commission-search" type="search" value="${esc(P.commissionQ||'')}" placeholder="搜索销售、合同或提示" aria-label="搜索销售、合同或提示" autocomplete="off"></label>${S.actor.role==='admin'?ownerOptions(S,P.owner):''}</div>`;
 }
 function productTier(p){
   const tier=p.product_tier;
   if(!tier)return '';
+  if(p.month_closure)return `<div class="commission-tier-note"><strong>封账时产品档位</strong><p>产品回款毛利 ${plainMoney(tier.known_base)} · 采用提成比例 ${tier.rate==null?'见计算依据':percent(tier.rate)}。金额按封账时依据保留。</p></div>`;
   let body='';
   if(tier.status==='basis-incomplete'||!tier.basis_complete)body='产品回款或毛利依据尚未补齐，完整基数确定后显示档位与差距。';
   else if(tier.status==='grade-missing')body='本月绩效等级尚未确定，比例与下一档参考待完善。';
@@ -43,6 +46,7 @@ function productTier(p){
   return body?`<div class="commission-tier-note"><strong>产品档位</strong><p>${body}</p></div>`:'';
 }
 function personalReceipts(S,data,p){
+  if(p.frozen_receipts)return p.frozen_receipts;
   if(p.kind!=='personal'||!/^\d{4}-\d{2}$/.test(p.period))return null;
   if(!Array.isArray(data.receipt_review))return {amount:null,product_amount:null};
   const unique=new Map();let invalid=false;
@@ -54,18 +58,19 @@ function personalReceipts(S,data,p){
     unique.set(receipt.payment_id,receipt);
   }
   const rows=[...unique.values()],sum=key=>rows.reduce((total,row)=>total+row[key],0);
-  return {amount:invalid?null:sum('amount'),product_amount:invalid||rows.some(row=>row.allocation_valid===false||!Number.isSafeInteger(row.product_amount))?null:sum('product_amount')};
+  const cash=(S.contracts||[]).filter(c=>c.owner_id===p.sales_id).flatMap(cashMovements).filter(r=>r.pay_date?.startsWith(p.period)&&r.pay_date<=S.today);
+  return {amount:invalid?null:cash.length?cash.reduce((total,r)=>total+r.amount,0):sum('amount'),product_amount:invalid||rows.some(row=>row.allocation_valid===false||!Number.isSafeInteger(row.product_amount))||cash.some(row=>!Number.isSafeInteger(row.product_amount))?null:cash.length?cash.reduce((total,r)=>total+r.product_amount,0):sum('product_amount')};
 }
 function receiptTotal(receipts){
   if(!receipts)return '';
-  return `<div class="commission-receipt-total"><span>${receipts.label||'本月实际回款总额'}</span><strong>${receipts.amount==null?'待核对':plainMoney(receipts.amount)}</strong><small>按本月实际到账统计</small></div>`;
+  return `<div class="commission-receipt-total"><span>${receipts.label||'本月实际回款总额'}</span><strong>${receipts.amount==null?'待核对':plainMoney(receipts.amount)}</strong><small>本月实际到账减本月实际退款</small></div>`;
 }
 function componentCards(p,receipts){
   if(isMonthlyManagement(p)){
     const missingBase=p.base==null||whollyPending(p)&&p.base===0;
     const rate=p.rate==null?'待核实':`${percent(p.rate)}${p.rate_pending?'（暂算）':''}`;
-    const sources=(p.components||[]).map(c=>`<small>${c.type==='product'?'产品回款毛利':'开发运维回款毛利'} ${c.base==null?'待补充':plainMoney(c.base)}</small>`).join('');
-    return `<div class="commission-component"><span>${p.amount_pending?'已知':''}当月回款毛利</span><b>${missingBase?'待补充':plainMoney(p.base)}</b>${sources}</div><div class="commission-component"><span>计提比例</span><b>${rate}</b><small>按当月回款毛利合计选档</small></div>`;
+    const sources=(p.components||[]).filter(c=>['product','service'].includes(c.type)).map(c=>`<small>${c.type==='product'?'产品回款毛利':'开发运维回款毛利'} ${c.base==null?'待补充':plainMoney(c.base)}</small>`).join('');
+    return `<div class="commission-component"><span>${p.amount_pending?'已知':''}当月回款毛利</span><b>${missingBase?'待补充':plainMoney(p.base)}</b>${sources}${p.manual_adjustment?`<small>管理员调整 ${plainMoney(p.manual_adjustment)}</small>`:''}${p.components?.some(c=>c.type==='refund')?`<small>退款提成冲减 ${plainMoney(p.refund_adjustment||0)} · 按原到账比例计入本月</small>`:''}</div><div class="commission-component"><span>计提比例</span><b>${rate}</b><small>按当月回款毛利合计选档</small></div>`;
   }
   if(!p.components){
     const missingBase=p.base==null||whollyPending(p)&&p.base===0,incompleteBase=(p.lines||[]).some(l=>l.base==null);
@@ -73,12 +78,13 @@ function componentCards(p,receipts){
   }
   return p.components.map(c=>{
     const value=Object.hasOwn(c,'estimated_total')?c.estimated_total:c.total,known=finite(value);
+    if(c.type==='adjustment')return `<div class="commission-component"><span>管理员调整</span><b>${plainMoney(value)}</b><small>依据见月度封账记录</small></div>`;
     const incomplete=c.amount_pending||c.partial||c.provisional,product=c.type==='product';
     const label=product?'产品提成':c.type==='service'?'开发运维提成':c.label;
-    const basis=product?'产品回款毛利合计':'开发运维回款合计';
+    const basis=product?'产品回款毛利合计':c.type==='refund'?'实际退款合计':'开发运维回款合计';
     const missingBase=c.base==null||c.total==null&&c.base===0&&c.amount_pending;
     const rate=c.rate==null?(c.type==='service'&&p.policy?.service_aggregation==='contract'?'逐合同选档':'待核实'):percent(c.rate);
-    return `<div class="commission-component" data-component="${esc(c.type)}"><span>${esc(label)}${incomplete?'<small class="commission-inline-note">暂算</small>':''}</span><b>${known?plainMoney(value):'待完善信息'}</b>${product&&receipts?`<small>产品实际回款 ${receipts.product_amount==null?'待核对分配':plainMoney(receipts.product_amount)}</small>`:''}<small>${incomplete?'已知':''}${basis} ${missingBase?'待补充':plainMoney(c.base)}</small><small>提成比例 ${rate}</small></div>`;
+    return `<div class="commission-component" data-component="${esc(c.type)}"><span>${esc(label)}${incomplete?'<small class="commission-inline-note">暂算</small>':''}</span><b>${known?plainMoney(value):'待完善信息'}</b>${product&&receipts?`<small>产品实际回款 ${receipts.product_amount==null?'待核对分配':plainMoney(receipts.product_amount)}</small>`:''}<small>${incomplete?'已知':''}${basis} ${missingBase?'待补充':plainMoney(c.base)}</small><small>${c.type==='refund'?'按原到账对应比例在退款月冲回':'提成比例 '+rate}</small></div>`;
   }).join('');
 }
 const issueTitles={
@@ -108,24 +114,24 @@ function issueQueue(S,P,kind){
 function compactIssues(S,p){
   const notices=commissionIssues(p).filter(x=>!actionableIssue(x));
   if(!notices.length)return '';
-  return `<details class="commission-person-issues is-notice"><summary>计算说明 · ${notices.length} 条</summary>${notices.map(issue=>`<div class="commission-issue-row"><div><span>${esc(issueMessage(issue))}</span></div></div>`).join('')}</details>`;
+  return `<details class="commission-person-issues is-notice"><summary>计算说明 · ${notices.length} 条</summary>${notices.map(issue=>`<div class="commission-issue-row"><div><span>${esc(p.month_closure?issueMessage(issue).replace('按当前绩效等级实时计算，绩效变化后金额自动更新','按封账时绩效等级与规则计算，金额已固定'):issueMessage(issue))}</span></div></div>`).join('')}</details>`;
 }
 function calculationDetail(S,p){
   const lines=p.lines||[],team=isMonthlyManagement(p);
   return `<details class="commission-calculation"><summary>查看计算与合同依据（${lines.length} 项）</summary><div class="commission-detail-body">${p.components?p.components.map(c=>`<p><b>${esc(c.label)}</b> · ${esc(c.basis||'')} · ${c.amount_pending||c.partial||c.provisional?'暂算，部分依据待完善':'按当前规则计算'}</p>`).join(''):''}${lines.map(l=>{
     const value=Object.hasOwn(l,'entitlement')?l.entitlement:l.rate==null||!finite(l.base)?null:Math.round(l.base*l.rate);
-    const scope=l.component==='unknown'?'计提口径待补充':team?'按团队当月回款毛利合计选档':l.component==='service'?(l.tier_scope==='month'||p.policy?.service_aggregation==='month'?'按月合计选档':'按本合同服务额选档'):l.component==='product'?'按月合计选档':'按原累计毛利口径';
+    const scope=l.component==='adjustment'?`管理员 ${l.adjusted_by||''} · ${l.reason||''}`:l.component==='refund'?`原到账 ${l.source_period||''} · 按原对应提成比例在退款月冲回`:l.component==='unknown'?'计提口径待补充':team?'按团队当月回款毛利合计选档':l.component==='service'?(l.tier_scope==='month'||p.policy?.service_aggregation==='month'?'按月合计选档':'按本合同服务额选档'):l.component==='product'?'按月合计选档':'按原累计毛利口径';
     const basis=l.component==='legacy'?'毛利':commissionBasisLabel(p,l);
-    const formula=l.component==='unknown'?`合同总额 ${l.base==null?'待补充':plainMoney(l.base)} · 计提基数待明确`:`${basis} ${l.base==null?'待补充':plainMoney(l.base)} × ${l.rate==null?'待核实':percent(l.rate)}`;
+    const formula=l.component==='adjustment'?`调整金额 ${plainMoney(value)}`:l.component==='unknown'?`合同总额 ${l.base==null?'待补充':plainMoney(l.base)} · 计提基数待明确`:`${basis} ${l.base==null?'待补充':plainMoney(l.base)} × ${l.rate==null?'待核实':percent(l.rate)}`;
     return `<div class="commission-calculation-line"><div>${contractLink(S,`${l.contract_name} · ${l.product||''}`,l.contract_id)}<small>${formula}</small><small>${scope}</small></div><b>${value==null?'待完善信息':plainMoney(value)}${l.provisional?'<small>暂算</small>':''}</b></div>`;
   }).join('')||'<p class="muted">本周期暂无可计算明细。</p>'}${p.scenarios&&!p.grade&&whollyPending(p)&&(p.lines||[]).some(l=>l.item_id!=null&&l.base>0)?`<details class="commission-scenarios"><summary>查看不同绩效等级的参考金额</summary><p class="muted">${p.scenarios.map(v=>`${esc(v.grade)}：${v.product==null||v.service==null?'比例待核实':plainMoney(v.product+v.service)}`).join('；')}。以上仅按当前已知基数参考，不包含缺失依据的金额。</p></details>`:''}</div></details>`;
 }
 function commissionCard(S,data,p){
   const isPending=isCommissionPending(p),personal=p.kind==='personal',grade=personal?displayedGrade(S,p):null,value=estimated(p),explicit=p.calculated_total;
   const team=isMonthlyManagement(p),receipts=team?{amount:p.received_amount,label:'团队本月实际回款总额'}:personalReceipts(S,data,p);
-  const calculatedMessage=team?'按当月实际到账与回款毛利计算':personal?'按当前合同、回款与绩效计算':'按原周期毛利口径计算';
+  const calculatedMessage=p.month_closure?'本月金额及计算依据已封账':team?'按当月实际到账与回款毛利计算':personal?'按当前合同、回款与绩效计算':'按原周期毛利口径计算';
   const breakdown=finite(value)&&finite(explicit)&&value!==explicit?`明确依据可算 ${plainMoney(explicit)}，其余为暂算`:finite(value)&&p.amount_pending?'另有信息待完善，完整合计待补齐':'';
-  return `<article class="commission-person-card" data-sales-id="${p.sales_id}" data-commission-kind="${esc(p.kind)}"><div class="commission-person-head"><div><h3>${esc(p.name)} ${grade?badge(`${grade}级`,'blue'):personal&&p.components?badge('绩效待完善','warning'):''}</h3><p>${kindName(p.kind)} · ${esc(periodLabel(p.period))}${p.inactive?' · 已停用':''}</p></div><div class="commission-current-amount"><span>${whollyPending(p)?'当前金额':p.amount_pending?'已算部分':isPending?'当前暂算':'实时提成'}</span><strong class="${whollyPending(p)?'is-pending':''}">${amountText(p)}</strong></div></div>${receiptTotal(receipts)}<div class="commission-components">${componentCards(p,receipts)}</div>${breakdown?`<p class="commission-amount-breakdown">${esc(breakdown)}</p>`:''}${personal?productTier(p):''}<div class="commission-person-summary"><span>${badge(whollyPending(p)?'待完善':isPending?'暂算':'已计算',isPending?'warning':'success')}${isPending?'补充信息后金额更新':calculatedMessage}</span></div>${compactIssues(S,p)}${calculationDetail(S,p)}</article>`;
+  return `<article class="commission-person-card" data-sales-id="${p.sales_id}" data-commission-kind="${esc(p.kind)}"><div class="commission-person-head"><div><h3>${esc(p.name)} ${grade?badge(`${grade}级`,'blue'):personal&&p.components&&!p.refund_only?badge('绩效待完善','warning'):''}</h3><p>${kindName(p.kind)} · ${esc(periodLabel(p.period))}${p.inactive?' · 已停用':''}</p></div><div class="commission-current-amount"><span>${p.month_closure?'已封账提成':whollyPending(p)?'当前金额':p.amount_pending?'已算部分':isPending?'当前暂算':'实时提成'}</span><strong class="${whollyPending(p)?'is-pending':''}">${amountText(p)}</strong></div></div>${receiptTotal(receipts)}<div class="commission-components">${componentCards(p,receipts)}</div>${breakdown?`<p class="commission-amount-breakdown">${esc(breakdown)}</p>`:''}${personal?productTier(p):''}<div class="commission-person-summary"><span>${badge(whollyPending(p)?'待完善':isPending?'暂算':'已计算',isPending?'warning':'success')}${isPending?'补充信息后金额更新':calculatedMessage}</span></div>${compactIssues(S,p)}${calculationDetail(S,p)}${monthCloseControl(S,p)}</article>`;
 }
 function historyRecords(S,data,P){
   const available=(data.batches||[]).filter(b=>(S.actor.role==='admin'||b.sales_id===S.actor.id)&&(S.actor.role!=='admin'||!P.owner||b.sales_id===Number(P.owner)));
@@ -149,7 +155,7 @@ function commissionMetric(rows, completeNote) {
 export function commissions(S,P={}) {
   const data=S.commission,rule=S.rules.commission||{},previews=data.realtime_previews||data.previews||[],policy=rule.sales_policy||previews.find(p=>p.policy)?.policy;
   const rows=selectCommissionRows(S,P),management=rows.filter(p=>p.kind==='management'),personal=rows.filter(p=>p.kind==='personal');
-  const admin=S.actor.role==='admin';
+  const admin=S.actor.role==='admin',hasClosed=rows.some(r=>r.month_closure);
   const componentMetric=type=>{
     const components=personal.flatMap(p=>(p.components||[]).filter(c=>c.type===type));
     if(!components.length)return ['—','当前周期按毛利口径查看'];
@@ -159,9 +165,9 @@ export function commissions(S,P={}) {
   const updated=data.updated_at&&Number.isFinite(Date.parse(data.updated_at))?new Date(data.updated_at).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';
   const product=componentMetric('product'),service=componentMetric('service'),monthly=/^\d{4}-\d{2}$/.test(data.period),tasks=commissionIssueRows(S,P);
   const managementBasis=monthly?`${periodLabel(data.period)} · 按其他销售实际到账的产品与开发运维毛利选档`:'按原累计毛利口径查看';
-  const [personalValue,personalNote]=commissionMetric(personal,'按最新业务计算');
+  const [personalValue,personalNote]=commissionMetric(personal,hasClosed?'已封账金额固定，未封账实时更新':'按最新业务计算');
   const summary=[
-    [admin?'个人实时提成':'我的实时提成',personalValue,`${esc(periodLabel(data.period))} · ${personalNote}`,'wallet'],
+    [admin?(hasClosed?'个人提成合计':'个人实时提成'):(hasClosed?'我的提成':'我的实时提成'),personalValue,`${esc(periodLabel(data.period))} · ${personalNote}`,'wallet'],
     ['产品提成',...product,'contracts'],
     ['开发运维提成',...service,'check'],
     ['待处理事项',String(tasks.length),`${new Set(tasks.map(t=>t.sales_id)).size} 位成员 · 普通说明不计入`,'clock'],
@@ -171,12 +177,12 @@ export function commissions(S,P={}) {
     const [teamValue,teamNote]=commissionMetric(management,monthly?'按当月回款毛利计算':'按原累计毛利口径计算');
     const teamLink=management.length?' <button type="button" class="text-link commission-management-link" data-action="commission-management-detail">查看团队明细</button>':'';
     summary.unshift(
-      ['实时提成合计',totalValue,totalNote,'wallet'],
+      [hasClosed?'当月提成合计':'实时提成合计',totalValue,totalNote,'wallet'],
       ['团队管理提成',teamValue,teamNote+teamLink,'team'],
     );
   }
   const metricsHtml=admin?`<div class="commission-summary-with-team">${metrics(summary)}</div>`:metrics(summary);
-  return `<div class="commission-live"><section class="panel commission-toolbar">${sectionHead(S.actor.role==='admin'?'团队提成工作台':'我的提成','按最新业务实时计算；有疑问的合同单独列出，不影响其他明确金额。')}<p class="commission-update-status">自动更新${updated?` · 更新于 ${esc(updated)}`:''}</p><div class="filterbar commission-filters">${periodControl(S,data)}${button('刷新金额','commission-refresh','','secondary','refresh')}</div>${viewFilters(S,P)}<p class="commission-filter-scope">${S.actor.role==='admin'?'筛选当前显示的人员及其完整当期金额':'仅展示本人数据'} · 实时合计、合同依据和待完善清单采用相同筛选条件。</p></section>${metricsHtml}<section class="panel commission-overview">${sectionHead(S.actor.role==='admin'?'个人提成':'我的提成明细',monthly?`${periodLabel(data.period)} · 产品按实际回款毛利、开发运维按实际回款`:'按原累计毛利口径查看，非月度提成汇总')}${policy&&monthly&&data.period<policy.effective_month?`<p class="commission-period-note">该月份早于个人规则生效时间 ${esc(policy.effective_month)}，个人提成按现行口径作参考。</p>`:''}<div class="commission-card-list">${personal.map(p=>commissionCard(S,data,p)).join('')||'<p class="commission-empty">当前筛选条件下没有匹配的个人提成记录，可调整人员、状态或搜索内容。</p>'}</div>${issueQueue(S,P,'personal')}</section>${management.length?`<section class="panel commission-management">${sectionHead('团队管理提成',managementBasis)}<div class="commission-card-list">${management.map(p=>commissionCard(S,data,p)).join('')}</div>${issueQueue(S,P,'management')}</section>`:''}${historyRecords(S,data,P)}${monthly?`<section class="panel commission-receipt-section"><details><summary>查看当月实际到账依据</summary>${receiptReview(S,data,rows)}</details></section>`:''}${policyDetails(S,rule,policy)}</div>`;
+  return `<div class="commission-live"><section class="panel commission-toolbar">${sectionHead(S.actor.role==='admin'?'团队提成工作台':'我的提成','未封账月份实时计算；确认封账后固定金额与依据，后续由管理员调整。')}<p class="commission-update-status">自动更新${updated?` · 更新于 ${esc(updated)}`:''}</p><div class="filterbar commission-filters">${periodControl(S,data)}${button('刷新金额','commission-refresh','','secondary','refresh')}${monthCloseToolbar(S,P)}</div>${viewFilters(S,P)}<p class="commission-filter-scope">${S.actor.role==='admin'?'筛选当前显示的人员及其完整当期金额':'仅展示本人数据'} · 汇总采用同一筛选；已封账成员按封账版本展示。</p></section>${metricsHtml}<section class="panel commission-overview">${sectionHead(S.actor.role==='admin'?'个人提成':'我的提成明细',monthly?`${periodLabel(data.period)} · 产品按实际回款毛利、开发运维按实际回款`:'按原累计毛利口径查看，非月度提成汇总')}${policy&&monthly&&data.period<policy.effective_month?`<p class="commission-period-note">该月份早于个人规则生效时间 ${esc(policy.effective_month)}，${hasClosed?'封账记录保存确认时口径；其余记录按现行规则参考计算。':'个人提成按现行口径作参考。'}</p>`:''}<div class="commission-card-list">${personal.map(p=>commissionCard(S,data,p)).join('')||'<p class="commission-empty">当前筛选条件下没有匹配的个人提成记录，可调整人员、状态或搜索内容。</p>'}</div>${issueQueue(S,P,'personal')}</section>${management.length?`<section class="panel commission-management">${sectionHead('团队管理提成',managementBasis)}<div class="commission-card-list">${management.map(p=>commissionCard(S,data,p)).join('')}</div>${issueQueue(S,P,'management')}</section>`:''}${historyRecords(S,data,P)}${monthly?`<section class="panel commission-receipt-section"><details><summary>查看当月实际到账依据</summary>${receiptReview(S,data,rows)}</details></section>`:''}${policyDetails(S,rule,policy)}</div>`;
 }
 export {performance,syncPerformanceReviewPreview,performanceQuoteDetail,selectPerformanceRows} from './performance-view.js';
 export function formIncentives(S,type,id) {
@@ -197,8 +203,11 @@ export function formIncentives(S,type,id) {
 
 function receiptReview(S,data,rows){
  if(!/^\d{4}-\d{2}$/.test(data.period))return '';
- const salesIds=new Set(rows.filter(p=>p.kind==='personal').map(p=>p.sales_id));
- const teamReceiptIds=new Set(rows.filter(isMonthlyManagement).flatMap(p=>(p.evidence||[]).map(receipt=>receipt.payment_id)));
+ const liveRows=rows.filter(p=>!p.month_closure);
+ const salesIds=new Set(liveRows.filter(p=>p.kind==='personal').map(p=>p.sales_id));
+ const teamReceiptIds=new Set(liveRows.filter(isMonthlyManagement).flatMap(p=>(p.evidence||[]).map(receipt=>receipt.payment_id)));
  const receipts=(data.receipt_review||[]).filter(x=>(salesIds.has(x.sales_id)||teamReceiptIds.has(x.payment_id))&&(S.actor.role==='admin'||x.sales_id===S.actor.id));
- return `<section class="panel">${sectionHead('当月实际到账依据',`${data.period} · ${receipts.length} 笔 · 合计 ${plainMoney(sum(receipts,p=>p.amount))}`)}<div class="table-scroll"><table class="data-table"><thead><tr><th>关联合同</th><th>销售</th><th>到账日期</th><th>本笔到账</th><th>其中产品</th><th>其中服务</th><th>核对事项</th></tr></thead><tbody>${receipts.map(p=>`<tr><td>${contractLink(S,p.contract_no||p.contract_name,p.contract_id)}</td><td>${esc(p.sales_name)}</td><td>${esc(p.date)}</td><td>${plainMoney(p.amount)}</td><td>${p.product_amount==null?'待分配':plainMoney(p.product_amount)}</td><td>${p.service_received==null?'待分配':plainMoney(p.service_received)}</td><td>${esc((p.issues||[]).join('；')||'到账依据已列示，请结合实时计算提示查看')}</td></tr>`).join('')||'<tr><td colspan="7">当前筛选条件下没有当月到账流水。</td></tr>'}</tbody></table></div></section>`;
+ const table=(entries,title,note,closed=false)=>`<section class="panel" data-receipt-basis="${closed?'closed':'live'}">${sectionHead(title,note+` · ${entries.length} 笔 · 合计 ${plainMoney(sum(entries,p=>p.amount))}`)}<div class="table-scroll"><table class="data-table"><thead><tr><th>关联合同</th><th>销售</th><th>到账日期</th><th>本笔到账</th><th>其中产品</th><th>其中服务</th><th>核对事项</th></tr></thead><tbody>${entries.map(p=>`<tr><td>${contractLink(S,p.contract_no||p.contract_name,p.contract_id)}</td><td>${esc(p.sales_name)}</td><td>${esc(p.date)}</td><td>${plainMoney(p.amount)}</td><td>${p.product_amount==null?'待分配':plainMoney(p.product_amount)}</td><td>${p.service_received==null?'待分配':plainMoney(p.service_received)}</td><td>${esc((p.issues||[]).join('；')||(closed?'按封账时到账依据保留；打开合同查看的是当前资料':'到账依据已列示，请结合实时计算提示查看'))}</td></tr>`).join('')||'<tr><td colspan="7">当前筛选条件下没有当月到账流水。</td></tr>'}</tbody></table></div></section>`;
+ const closed=rows.filter(p=>p.month_closure).map(row=>table((row.frozen_receipt_review||[]).filter(p=>S.actor.role==='admin'||p.sales_id===S.actor.id),row.name+' · '+kindName(row.kind)+'封账到账依据',`${data.period} · 封账第 ${row.month_closure.version} 版`,true));
+ return (liveRows.length?table(receipts,'当月实际到账依据',data.period+' · 未封账，随当前资料更新'):rows.length?'':table([],'当月实际到账依据',data.period))+closed.join('');
 }

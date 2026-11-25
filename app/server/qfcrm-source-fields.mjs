@@ -37,7 +37,7 @@ export function contractSourceFields(c,items,payments,facts,{hideMargin=false}={
   result.product_names=facts.product_names;result.product_types=facts.product_types;
   result.import_issues=facts.issues;
  }
- if(paymentSignature(payments)===facts.payment_signature){
+ if(!c.terminated_at&&!payments.some(p=>p.refunds?.some(r=>!r.voided_at))&&paymentSignature(payments)===facts.payment_signature){
   if(['未回款','部分回款','已结清'].includes(facts.collection_status))result.collection_status=facts.collection_status;
   result.last_received_at=facts.received_at;
  }
@@ -59,7 +59,7 @@ export function importedCollections(contracts,records,{hideMargin=false,maintain
   const collected=sumKnown(rows,'paid_amount');
   const margins={product_margin:sumKnown(rows,'product_margin'),service_margin:sumKnown(rows,'service_margin'),total_margin:sumKnown(rows,'total_margin')};
   const originalPayments=rows.flatMap(r=>Array.isArray(r.payment_ids)?r.payment_ids:[]);
-  const paymentEdited=c.payments.some(p=>!originalPayments.includes(p.id))||rows.some(r=>r.payment_signature!==paymentSignature(c.payments.filter(p=>(r.payment_ids||[]).includes(p.id))));
+  const paymentEdited=!!c.terminated_at||c.payments.some(p=>p.refunds?.some(r=>!r.voided_at))||c.payments.some(p=>!originalPayments.includes(p.id))||rows.some(r=>r.payment_signature!==paymentSignature(c.payments.filter(p=>(r.payment_ids||[]).includes(p.id))));
   const changed=maintainedFields.get(c.id)||new Set();
   return {...c,...Object.fromEntries(Object.entries(margins).map(([k,v])=>[k,hideMargin?null:c.source_items_edited?c[k]:v])),
    product_names:c.source_items_edited?c.product_names:union(rows,'product_names'),collection_created_at:changed.has('created_at')?c.created_at:dates[0]||null,

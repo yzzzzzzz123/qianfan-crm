@@ -18,12 +18,14 @@ export function processLedger(opportunities,activities,quotes,userId,month,setti
   const policy=performancePolicy(settings),opps=new Map(opportunities.map(o=>[o.id,o]));
   const ledger=[],quoteDays=new Set();
   const base=(o={})=>({opportunity_id:o.id,opportunity_name:o.name||'历史商机',customer_name:o.customer_name||'',opportunity_archived:!!o.archived_at});
+  const latestQuotes=new Map();
+  for(const q of quotes){const key=q.opportunity_id+':'+businessDate(q.created_at);const old=latestQuotes.get(key);if(!old||q.id>old.id)latestQuotes.set(key,q);}
   for(const q of quotes){
     const date=businessDate(q.created_at);
     if(q.user_id!==userId||!date.startsWith(month))continue;
     const o=opps.get(q.opportunity_id)||{id:q.opportunity_id};
     quoteDays.add(`${q.opportunity_id}:${date}`);
-    ledger.push({...base(o),kind:'quote',source_id:q.id,quote_id:q.id,category:'quote',title:q.name||'报价记录',date,amount:q.amount,recorded_user_id:q.user_id,credited_user_id:q.user_id,counted:true,points:policy.quote,reason:'按报价记录计分'});
+    ledger.push({...base(o),kind:'quote',source_id:q.id,quote_id:q.id,category:'quote',title:q.name||'报价记录',date,amount:q.amount,recorded_user_id:q.user_id,credited_user_id:q.user_id,counted:latestQuotes.get(q.opportunity_id+':'+date)?.id===q.id,points:latestQuotes.get(q.opportunity_id+':'+date)?.id===q.id?policy.quote:0,reason:latestQuotes.get(q.opportunity_id+':'+date)?.id===q.id?'按同商机当日有效报价计分':'同日历史报价版本，不重复计分'});
   }
   const countedQuoteEvents=new Set();
   // Stable event selection makes a same-day quote group explainable and repeatable.

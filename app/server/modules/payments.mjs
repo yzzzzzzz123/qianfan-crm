@@ -24,10 +24,13 @@ function allocation(db,c,amount,value,exceptId=0) {
   const product=cents(value,'本笔产品回款金额',true);
   assert(product<=amount,'产品回款不能超过本笔到账金额');
   assert(split.valid,'请先核对合同行项分类与金额');
-  const prior=all(db,"SELECT * FROM payments WHERE contract_id=? AND id!=? AND status='已到账'",c.id,exceptId);
+  const prior=all(db,"SELECT * FROM net_receipts WHERE contract_id=? AND id!=? AND status='已到账'",c.id,exceptId);
   const known=prior.filter(p=>p.product_amount!==null);
-  assert(product+known.reduce((s,p)=>s+p.product_amount,0)<=split.product,'累计产品回款不能超过合同产品金额');
-  assert(amount-product+known.reduce((s,p)=>s+p.amount-p.product_amount,0)<=split.service,'累计服务回款不能超过合同服务金额');
+  const refunded=one(db,'SELECT COALESCE(SUM(amount),0) amount,COALESCE(SUM(product_amount),0) product FROM payment_refunds WHERE receipt_id=? AND voided_at IS NULL',exceptId);
+  const netProduct=product-refunded.product,netService=amount-product-refunded.amount+refunded.product;
+  assert(netProduct>=0&&netService>=0,'原到账分配不能低于已退款的产品或服务款');
+  assert(netProduct+known.reduce((s,p)=>s+p.product_amount,0)<=split.product,'累计产品回款不能超过合同产品金额');
+  assert(netService+known.reduce((s,p)=>s+p.amount-p.product_amount,0)<=split.service,'累计服务回款不能超过合同服务金额');
   return product;
 }
 
@@ -56,8 +59,8 @@ function duplicateCheck(db,c,amount,payDate,reference,b,exceptId=0,actor=null) {
 
 function createReceipt(ctx,c,amount,payDate,b,planId) {
   const reference=text(b.reference_no||'','银行流水号／凭证号',160,false);
-  const collected=one(ctx.db,"SELECT COALESCE(SUM(amount),0) amount FROM payments WHERE contract_id=? AND status='已到账'",c.id).amount;
-  assert(collected+amount<=c.amount,'本次到账金额超过合同未回款金额');
+  const collected=one(ctx.db,"SELECT COALESCE(SUM(amount),0) amount FROM net_receipts WHERE contract_id=? AND status='已到账'",c.id).amount;
+  assert(collected+amount<=(c.termination_receivable??c.amount),'本次到账金额超过合同未回款金额');
   duplicateCheck(ctx.db,c,amount,payDate,reference,b,0,ctx.actor);
   const id=ctx.insert('payments',{contract_id:c.id,amount,status:'已到账',product_amount:allocation(ctx.db,c,amount,b.product_amount),pay_date:payDate,promise_date:null,checkpoint_date:null,reference_no:reference,note:text(b.note||'','回款说明',1000,false),created_at:now()});
   const links=reconcileReceipt(ctx,c.id,id,planId);
@@ -103,8 +106,10 @@ export function handlePayments(context) {
     const pay_date=status==='已到账'?validDate(b.pay_date,'实际到账日期',unchanged&&!p.pay_date):null,promise_date=validDate(b.promise_date,'预计收款日',status==='已到账'||unchanged&&!p.promise_date);
     assert(!pay_date||pay_date<=today(),'到账日期不能晚于今天');
     assert(status!=='逾期'||promise_date&&promise_date<today()||unchanged&&!p.promise_date&&!promise_date,'逾期计划的预计收款日须早于今天');
-    const received=one(db,"SELECT COALESCE(sum(amount),0) n FROM payments WHERE contract_id=? AND id!=? AND status='已到账'",c.id,p.id).n;
-    assert(status!=='已到账'||received+amount<=c.amount,'本次到账金额超过合同未回款金额',409);
+    assert(!one(db,'SELECT id FROM payment_refunds WHERE receipt_id=? AND voided_at IS NULL',p.id)||amount===p.amount&&status===p.status&&c.id===p.contract_id&&pay_date===p.pay_date&&(b.product_amount===undefined||cents(b.product_amount,'产品到账金额',true)===p.product_amount),'本笔到账已关联退款，请先核对退款记录',409);
+    const received=one(db,"SELECT COALESCE(sum(amount),0) n FROM net_receipts WHERE contract_id=? AND id!=? AND status='已到账'",c.id,p.id).n;
+    const refunded=one(db,'SELECT COALESCE(SUM(amount),0) n FROM payment_refunds WHERE receipt_id=? AND voided_at IS NULL',p.id).n;
+    assert(status!=='已到账'||unchanged&&c.id===p.contract_id||received+amount-refunded<=(c.termination_receivable??c.amount),'本次到账金额超过合同未回款金额',409);
     assert(!priorLinks.length||status==='已到账'&&p.status==='已到账'||status!=='已到账'&&p.status!=='已到账','已有核销的记录不能更改计划／实收类型，请核对原记录');
     if(status!=='已到账')assertPlanCapacity(db,c,amount,p.id);
     const reference=text(b.reference_no??p.reference_no??'','银行流水号／凭证号',160,false);
@@ -120,7 +125,8 @@ export function handlePayments(context) {
         available-=value;
       }
     }
-    const row={contract_id:c.id,amount,status,pay_date,promise_date,reference_no:reference,product_amount:status==='已到账'?allocation(db,c,amount,b.product_amount,p.id):null,checkpoint_date:validDate(b.checkpoint_date,'检查点',true),note:text(b.note||'','回款说明',1000,false)};
+    const product_amount=status==='已到账'?(b.product_amount===undefined&&unchanged&&c.id===p.contract_id?p.product_amount:allocation(db,c,amount,b.product_amount,p.id)):null;
+    const row={contract_id:c.id,amount,status,pay_date,promise_date,reference_no:reference,product_amount,checkpoint_date:validDate(b.checkpoint_date,'检查点',true),note:text(b.note||'','回款说明',1000,false)};
     update('payments',p.id,row);audit(actor,'维护回款','contract',c.id,{payment_id:p.id,before:p,after:row,reason,...(b.duplicate_confirmed===true?{duplicate_reason:b.duplicate_reason}:{})});
     if(status==='已到账'){
       reconcileReceipt(context,c.id,p.id);
@@ -160,7 +166,7 @@ export function handlePayments(context) {
     );
     const sum = one(
       db,
-      "SELECT COALESCE(SUM(amount),0) total FROM payments WHERE contract_id=? AND status='已到账'",
+      "SELECT COALESCE(SUM(amount),0) total FROM net_receipts WHERE contract_id=? AND status='已到账'",
       c.id,
     ).total;
     const payDate=status==='已到账'?validDate(b.pay_date,'到账日期'):null;
@@ -168,7 +174,7 @@ export function handlePayments(context) {
     assert(!payDate||payDate<=today(),'到账日期不能晚于今天');
     assert(status!=='逾期'||promiseDate<today(),'逾期计划的预计收款日须早于今天');
     assert(
-      status !== "已到账" || sum + amount <= c.amount,
+      status !== "已到账" || sum + amount <= (c.termination_receivable??c.amount),
       "本次到账金额超过合同未回款金额",
     );
     if(status==='已到账'){
@@ -223,11 +229,11 @@ export function handlePayments(context) {
     assert(amount<=plan.remaining_amount,'本次到账超过该计划未核销余款');
     const sum = one(
       db,
-      "SELECT COALESCE(SUM(amount),0) total FROM payments WHERE contract_id=? AND status='已到账'",
+      "SELECT COALESCE(SUM(amount),0) total FROM net_receipts WHERE contract_id=? AND status='已到账'",
       c.id,
     ).total;
     assert(
-      sum + amount <= c.amount,
+      sum + amount <= (c.termination_receivable??c.amount),
       "该计划金额超过合同未回款金额，请核对已有到账记录",
     );
     const payDate=validDate(b.pay_date,'到账日期');assert(payDate<=today(),'到账日期不能晚于今天');

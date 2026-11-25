@@ -76,9 +76,9 @@ export function collectionForm(S,type,id){
   if(type==='contract-terminate'){
     if(!canManageContract(S,c)||!c||c.lifecycle==='草稿'||c.terminated_at)return empty('此合同无需申请终止');
     const pending=c.termination_request?.status==='pending'?c.termination_request:null;
-    return formShell(admin?'核对合同终止':'申请终止合同',c.name,context(S,c)+notice('终止后仍保留原合同金额、应收、实收、计划及已确认提成，不自动撤销历史账务。','warning')+(pending?notice(`${esc(pending.requested_by_name||'成员')}的申请：${esc(pending.reason)}`):'')+
+    return formShell(admin?'核对合同终止':'申请终止合同',c.name,context(S,c)+notice('原合同金额、到账和已确认提成证据保留。按核对后的应收重排余款计划，原计划保留作废记录。','warning')+(pending?notice(`${esc(pending.requested_by_name||'成员')}的申请：${esc(pending.reason)}`):'')+
       (admin&&pending?select('decision','核对结果',['approved','rejected'].map(v=>[v,v==='approved'?'同意终止并保留账务':'退回申请，合同保持原状']),'approved'):'')+
-      textarea('reason',admin?'财务核对说明':'终止申请原因','',true)+(admin?`<label class="wide workflow-check" data-termination-confirm><input type="checkbox" name="confirmed" required>已核对实收、余款计划及提成影响，同意保留完整账务后终止合同</label>`:''),type,id,admin?'保存核对结果':'提交终止申请');
+      input('termination_receivable','终止后仍应收总额（元）',(c.receivable_amount??c.amount)/100,'number',true,`min="0" max="${c.amount/100}" step="0.01"`)+input('promise_date','余款预计收款日（选填）',c.next_expected_at||'','date',false)+'<p class="wide field-help">填写终止后仍保留的应收总额，系统扣除净实收得到未收。已超收部分单列待退款。</p>'+textarea('reason',admin?'财务核对说明':'终止申请原因','',true)+(admin?`<label class="wide workflow-check" data-termination-confirm><input type="checkbox" name="confirmed" required>已核对实收、余款计划及提成影响，同意保留完整账务后终止合同</label>`:''),type,id,admin?'保存核对结果':'提交终止申请');
   }
   return null;
 }

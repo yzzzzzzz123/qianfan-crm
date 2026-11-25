@@ -18,8 +18,9 @@ function renewalContracts(S, scope) {
     if (!ids.has(id) || contract.retired_at || contract.terminated_at || contract.lifecycle === '草稿') continue;
     if (S.actor.role === 'sales' && Number(contract.owner_id) !== Number(S.actor.id)) continue;
     const due = businessDate(contract.valid_until);
+    const renewed = contract.renewal_resolution === 'renewed' && S.contracts.some(c => c.id === contract.renewal_contract_id && !c.retired_at && !c.terminated_at && c.lifecycle !== '草稿');
     const signed = businessDate(contract.sign_date);
-    if (!due || !signed || signed > S.today || due < S.today || daysBetween(S.today, due) > renewalWindow) continue;
+    if (!due || !signed || signed > S.today || (contract.renewal_resolution === 'declined' || renewed) || daysBetween(S.today, due) > renewalWindow) continue;
     if (!grouped.has(id)) grouped.set(id, []);
     grouped.get(id).push({...contract, due});
   }
@@ -51,7 +52,7 @@ function model(S, P) {
       rows:withDates.filter(({customer}) => relationship(customer) === '已合作')},
     {id:'stale', title:'A/B 级久未跟进', note:`正常客户达到 ${inactivityDays} 天`, symbol:'clock',
       rows:withDates.filter(({customer, days}) => ['A', 'B'].includes(customer.manual_level) && management(customer) === '正常' && days !== null && days >= inactivityDays).sort((a, b) => b.days - a.days)},
-    {id:'renewal', title:'合同临近到期', note:`${renewalWindow} 天内有合同到期 · 按客户去重`, symbol:'alert',
+    {id:'renewal', title:'续费待处理', note:`${renewalWindow} 天内到期及已过期未处理 · 按客户去重`, symbol:'alert',
       rows:withDates.filter(({contracts}) => contracts.length).sort((a, b) => a.contracts[0].due.localeCompare(b.contracts[0].due))},
     {id:'unassigned', title:'未分配负责人', note:'客户档案尚未指定负责人', symbol:'customers',
       rows:withDates.filter(({customer}) => ownerMissing(customer))},
@@ -76,7 +77,7 @@ function customerRow(S, row, showContracts = false) {
   const contracts = showContracts && row.contracts.length
     ? `<ul class="management-renewals">${row.contracts.map(contract =>
       `<li><button type="button" class="text-link" data-action="contract" data-id="${esc(contract.id)}">${esc(contract.contract_no || contract.name || '合同')}</button>
-        <time datetime="${esc(contract.due)}">${esc(contract.due)} 到期</time></li>`).join('')}</ul>`
+        <time datetime="${esc(contract.due)}">${esc(contract.due)} ${contract.due<S.today?'已过期':'到期'}</time></li>`).join('')}</ul>`
     : '';
   return `<li class="management-customer-row">
     <div class="management-customer-content"><div>

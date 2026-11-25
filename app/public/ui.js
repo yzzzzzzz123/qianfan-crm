@@ -7,6 +7,8 @@ export const esc = (v) =>
       ],
   );
 const paths = {
+  map:"M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3 M9 3v15 M15 6v15",
+  target:"M12 2v3 M12 19v3 M2 12h3 M19 12h3 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   customers:
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",

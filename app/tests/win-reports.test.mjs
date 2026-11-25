@@ -101,7 +101,7 @@ test('先测试群，再验证正式群，全部成功及人工确认后才能�
 });
 
 test('迁移幂等且不生成历史战报，配置里不保留被取消的群',()=>{
-  const db=openDatabase(':memory:');try{assert.equal(one(db,'SELECT MAX(version) n FROM schema_version').n,37);assert.equal(one(db,'SELECT count(*) n FROM win_report_events').n,0);configure(db,{groups:[{key:'qianfan',conversation_id:'cid-excluded'},...settings.groups]});assert.equal(readWinReportConfig(db).groups.length,1);assert.equal(readWinReportConfig(db).groups[0].key,'wanjin');assert.throws(()=>saveWinReportConfig(db,{groups:[{key:'qianfan',conversation_id:'cid-excluded'}]}),/正式群配置无效/);}finally{db.close();}
+  const db=openDatabase(':memory:');try{assert.equal(one(db,'SELECT MAX(version) n FROM schema_version').n,40);assert.equal(one(db,'SELECT count(*) n FROM win_report_events').n,0);configure(db,{groups:[{key:'qianfan',conversation_id:'cid-excluded'},...settings.groups]});assert.equal(readWinReportConfig(db).groups.length,1);assert.equal(readWinReportConfig(db).groups[0].key,'wanjin');assert.throws(()=>saveWinReportConfig(db,{groups:[{key:'qianfan',conversation_id:'cid-excluded'}]}),/正式群配置无效/);}finally{db.close();}
 });
 
 test('非业务管理员可用本人验证测试卡片，不改变成员归属或代选其他非业务账号',async t=>{
@@ -144,7 +144,7 @@ test('战报迁移失败回滚新表，可在原库重新执行且不改业务�
     const before=all(db,'SELECT * FROM users');
     db.exec("CREATE TRIGGER fail_win_report BEFORE INSERT ON schema_version WHEN NEW.version=37 BEGIN SELECT RAISE(ABORT,'isolated migration failure'); END");
     assert.throws(()=>migrateWinReports(db),/isolated migration failure/);assert.equal(one(db,"SELECT count(*) n FROM sqlite_master WHERE type='table' AND name LIKE 'win_report_%'").n,0);assert.deepEqual(all(db,'SELECT * FROM users'),before);
-    db.exec('DROP TRIGGER fail_win_report');migrateWinReports(db);migrateWinReports(db);assert.equal(one(db,'SELECT max(version) n FROM schema_version').n,37);assert.deepEqual(all(db,'PRAGMA foreign_key_check'),[]);
+    db.exec('DROP TRIGGER fail_win_report');migrateWinReports(db);migrateWinReports(db);assert.equal(one(db,'SELECT max(version) n FROM schema_version').n,40);assert.deepEqual(all(db,'PRAGMA foreign_key_check'),[]);
   }finally{db.close();}
 });
 

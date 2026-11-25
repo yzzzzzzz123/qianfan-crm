@@ -1,3 +1,5 @@
+import {applyMonthClosures,handleCommissionMonths} from './commission-month-closures.mjs';
+import {applyRefundCommissions,refundSnapshot} from './business-closure.mjs';
 import {assertContractDataAccess,canManageContractData} from '../contract-access.mjs';
 import { createHash } from 'node:crypto';
 import { all, one } from '../database.mjs';
@@ -15,7 +17,7 @@ export function incentivePeriod(day = today(), mode = 'quarter') {
   return mode === 'month' ? day.slice(0,7) : mode === 'year' ? day.slice(0,4) : `${day.slice(0,4)}Q${Math.ceil(Number(day.slice(5,7))/3)}`;
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function commissionPreview(db, rules, actor, requested) {
+export function commissionPreview(db, rules, actor, requested, {excludeRefunds=false,excludeMonthClosures=false}={}) {
   const policy = rules.commission;
   let sharedScoringInputs;
   const calculatePerformance=(db,rules,user,month)=>performanceFor(db,rules,user,month,{inputs:sharedScoringInputs??=performanceInputs(db)});
@@ -79,7 +81,13 @@ export function commissionPreview(db, rules, actor, requested) {
     const row={...p,inactive:p.active===false||p.active===0,blocked:false,historical_confirmed:historical.filter(b=>b.status==='confirmed').reduce((s,b)=>s+b.amount,0),paid,unpaid_amount:p.estimated_total==null?null:p.estimated_total-paid};
     return {...row,fingerprint:digest({row,policy,paid_batches:historical.filter(b=>b.status==='paid').map(b=>({id:b.id,amount:b.amount,paid_at:b.paid_at}))})};
   });
-  return {period:selected,mode:monthly?'month':policy.period,legacy_mode:policy.period,trial_only:trialOnly,realtime:true,updated_at:now(),live_pay_enabled:false,realtime_previews,sales_basis:salesBasis,receipt_review:commissionReceiptReview(db,actor,selected),previews,batches:visibleBatches,disbursements:visibleBatches.filter(b=>b.status==='paid').map(b=>({...b,source_batch_id:b.id,note:b.paid_note}))};
+  if(monthly&&!excludeRefunds)applyRefundCommissions(db,realtime_previews,selected,actor,refund=>{
+    const receipt=one(db,'SELECT p.*,c.owner_id FROM payments p JOIN contracts c ON c.id=p.contract_id WHERE p.id=?',refund.receipt_id);
+    return refundSnapshot(db,receipt,refund.amount,refund.product_amount,commissionPreview(db,rules,{...actor,role:'admin'},receipt.pay_date.slice(0,7),{excludeRefunds:true}),refund.id);
+  });
+  for(const row of realtime_previews)if(row.refund_adjustment||row.lines.some(l=>l.component==='refund')){row.fingerprint=digest({fingerprint:row.fingerprint,lines:row.lines});row.unpaid_amount=row.estimated_total==null?null:row.estimated_total-(row.paid||0);}
+  const model={period:selected,mode:monthly?'month':policy.period,legacy_mode:policy.period,trial_only:trialOnly,realtime:true,updated_at:now(),live_pay_enabled:false,realtime_previews,sales_basis:salesBasis,receipt_review:commissionReceiptReview(db,actor,selected),previews,batches:visibleBatches,disbursements:visibleBatches.filter(b=>b.status==='paid').map(b=>({...b,source_batch_id:b.id,note:b.paid_note}))};
+  return monthly&&!excludeMonthClosures?applyMonthClosures(db,model,actor):model;
 }
 
 export function performanceFor(db,rules,user,month=period(),options={}) {
@@ -97,9 +105,11 @@ export function performanceFor(db,rules,user,month=period(),options={}) {
   const processPoints=Math.round(raw/p.cap*p.process_weight*100)/100;
   const q=`${month.slice(0,4)}Q${Math.ceil(Number(month.slice(5,7))/3)}`;
   const quarterly=one(db,'SELECT amount FROM targets WHERE user_id=? AND quarter=?',user.id,q)?.amount||0;
-  const contracts=all(db,"SELECT id,name,amount,sign_date,terminated_at FROM contracts WHERE retired_at IS NULL AND lifecycle!='草稿' AND owner_id=? AND substr(sign_date,1,7)=? AND sign_date<=?",user.id,month,today());
+  const contracts=all(db,"SELECT id,name,amount,sign_date,terminated_at FROM contracts WHERE retired_at IS NULL AND terminated_at IS NULL AND lifecycle!='草稿' AND owner_id=? AND substr(sign_date,1,7)=? AND sign_date<=?",user.id,month,today());
   const actual=contracts.reduce((s,c)=>s+c.amount,0);
-  const achievement=quarterly?actual*3/quarterly:null;
+  const allocatedTarget=one(db,'SELECT amount FROM monthly_targets WHERE user_id=? AND month=?',user.id,month)?.amount;
+  const monthlyTarget=allocatedTarget??Math.round(quarterly/3);
+  const achievement=allocatedTarget===0?0:monthlyTarget>0?actual/monthlyTarget:null;
   const resultPoints=achievement===null?null:achievement*p.result_weight;
   const automaticTotal=resultPoints===null?null:Math.round((processPoints+resultPoints)*100)/100;
   const systemTotal=resultPoints===null?null:Math.round((process.weighted+resultPoints)*100)/100;
@@ -109,7 +119,7 @@ export function performanceFor(db,rules,user,month=period(),options={}) {
   const priorDate=new Date(`${month}-15T12:00:00Z`);priorDate.setUTCMonth(priorDate.getUTCMonth()-1);
   const prev=one(db,"SELECT snapshot FROM performance_reviews WHERE user_id=? AND month=? AND status='confirmed'",user.id,priorDate.toISOString().slice(0,7));
   const evidenceOf=category=>score_ledger.filter(x=>x.category===category).map(x=>({...x,id:x.source_id,user_id:x.recorded_user_id,name:x.kind==='activity'?undefined:x.title,summary:x.title,activity_date:x.date}));
-  return {user_id:user.id,name:user.name,review_id:review?.id||null,month,process,raw,automatic_raw:process.raw,uncapped_raw:detail.uncapped_raw,category_scores:detail.category_scores,score_ledger,processPoints,resultPoints:eligible?resultPoints:null,automatic_total:eligible?automaticTotal:null,system_total:eligible?systemTotal:null,final_score:review?.final_score??null,total:eligible?total:null,grade:eligible?grade?.grade||null:null,salary_factor:eligible?grade?.factor??null:null,eligible,inactive:user.active===0,missing_reason:!eligible?'不参与绩效':!quarterly?`缺少 ${q} 合同额目标`:null,quarterly_target:quarterly,monthly_target:Math.round(quarterly/3),actual,achievement,adjustment:review?.adjustment??null,adjustment_limited:review?.adjustment>p.cap,calculation_rules:Object.fromEntries(Object.keys(performanceDefaults).map(k=>[k,p[k]])),grade_rules_snapshot:p.grades,reason:review?.reason||'',review_meta,status:'draft',updated_at:now(),consecutive_d:!!(eligible&&grade?.grade==='D'&&prev&&JSON.parse(prev.snapshot).grade==='D'),evidence:{contracts,meetings:evidenceOf('meeting'),visits:evidenceOf('visit'),opportunities:evidenceOf('funnel'),quotes:evidenceOf('quote')}};
+  return {user_id:user.id,name:user.name,review_id:review?.id||null,month,process,raw,automatic_raw:process.raw,uncapped_raw:detail.uncapped_raw,category_scores:detail.category_scores,score_ledger,processPoints,resultPoints:eligible?resultPoints:null,automatic_total:eligible?automaticTotal:null,system_total:eligible?systemTotal:null,final_score:review?.final_score??null,total:eligible?total:null,grade:eligible?grade?.grade||null:null,salary_factor:eligible?grade?.factor??null:null,eligible,inactive:user.active===0,missing_reason:!eligible?'不参与绩效':!quarterly?`缺少 ${q} 合同额目标`:null,quarterly_target:quarterly,monthly_target:monthlyTarget,actual,achievement,adjustment:review?.adjustment??null,adjustment_limited:review?.adjustment>p.cap,calculation_rules:Object.fromEntries(Object.keys(performanceDefaults).map(k=>[k,p[k]])),grade_rules_snapshot:p.grades,reason:review?.reason||'',review_meta,status:'draft',updated_at:now(),consecutive_d:!!(eligible&&grade?.grade==='D'&&prev&&JSON.parse(prev.snapshot).grade==='D'),evidence:{contracts,meetings:evidenceOf('meeting'),visits:evidenceOf('visit'),opportunities:evidenceOf('funnel'),quotes:evidenceOf('quote')}};
 }
 
 function correctionAccess(db,contractId,context){
@@ -134,6 +144,7 @@ export function assertOwnershipUnlocked(db,contractId,context) {
   assert(!one(db,"SELECT r.id FROM performance_reviews r, json_each(r.snapshot,'$.evidence.contracts') c WHERE r.status='confirmed' AND json_extract(c.value,'$.id')=? LIMIT 1",contractId),'该合同已纳入确认绩效，归属已锁定',409);
 }
 export function handleIncentives(ctx) {
+  const monthlyResult=handleCommissionMonths(ctx,commissionPreview);if(monthlyResult!==undefined)return monthlyResult;
   const {path,method,b,actor,db,admin,insert,update,audit,getRules}=ctx;
   if(method!=='GET'&&(path==='/api/commissions/confirm'||path==='/api/commissions/disbursements'||/^\/api\/commissions\/\d+\/pay$/.test(path))) {
     admin(actor);

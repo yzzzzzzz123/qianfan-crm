@@ -9,7 +9,7 @@ export function planBalance(db,id) {
   return {...p,settled_amount:allocated,remaining_amount:p.voided_at?0:p.amount-allocated};
 }
 export function availableReceipt(db,id) {
-  const p=one(db,"SELECT * FROM payments WHERE id=? AND status='已到账'",id);
+  const p=one(db,"SELECT * FROM net_receipts WHERE id=? AND status='已到账'",id);
   if(!p)return null;
   return {...p,unallocated_amount:p.amount-one(db,'SELECT COALESCE(SUM(amount),0) amount FROM payment_plan_links WHERE receipt_id=?',id).amount};
 }
@@ -36,17 +36,22 @@ export function reconcileReceipt(ctx,contractId,receiptId,selectedPlanId) {
   return links;
 }
 export function assertPlanCapacity(db,contract,amount,exceptId=0) {
-  const collected=one(db,"SELECT COALESCE(SUM(amount),0) amount FROM payments WHERE contract_id=? AND status='已到账' AND id!=?",contract.id,exceptId).amount;
+  const collected=one(db,"SELECT COALESCE(SUM(amount),0) amount FROM net_receipts WHERE contract_id=? AND status='已到账' AND id!=?",contract.id,exceptId).amount;
   const planned=pendingPlans(db,contract.id).filter(p=>p.id!==exceptId).reduce((s,p)=>s+p.remaining_amount,0);
   const allocated=exceptId?planBalance(db,exceptId)?.settled_amount||0:0;
   assert(amount>=allocated,'计划总金额不能低于已经核销的金额');
-  assert(planned+amount-allocated<=contract.amount-collected,'收款计划合计超过未收余额，请调整或作废重复计划',409);
+  assert(planned+amount-allocated<=(contract.termination_receivable??contract.amount)-collected,'收款计划合计超过未收余额，请调整或作废重复计划',409);
 }
 export function ledgerPayments(db,contractId,asOf=today()) {
   const rows=all(db,'SELECT * FROM payments WHERE contract_id=? ORDER BY id DESC',contractId);
   return rows.map(p=>{
     const links=all(db,'SELECT * FROM payment_plan_links WHERE plan_id=? OR receipt_id=? ORDER BY id',p.id,p.id);
-    if(p.status==='已到账')return {...p,record_type:'receipt',links,unallocated_amount:p.amount-links.reduce((s,l)=>s+l.amount,0),overdue_days:0,escalation:'normal'};
+    if(p.status==='已到账'){
+      const refunds=all(db,'SELECT id,receipt_id,amount,product_amount,refund_date,reason,reference_no,created_by,created_at,voided_at,void_reason FROM payment_refunds WHERE receipt_id=? ORDER BY id',p.id);
+      const refunded=refunds.filter(r=>!r.voided_at).reduce((sum,r)=>sum+r.amount,0);
+      const verification=one(db,'SELECT v.* FROM receipt_verifications v JOIN contracts c ON c.id=? WHERE v.receipt_id=? AND v.pay_date=? AND v.sign_date=c.sign_date',contractId,p.id,p.pay_date);
+      return {...p,record_type:'receipt',links,refunds,refunded_amount:refunded,net_amount:p.amount-refunded,advance_verified:!!verification,advance_reason:verification?.reason||'',unallocated_amount:p.amount-refunded-links.reduce((s,l)=>s+l.amount,0),overdue_days:0,escalation:'normal'};
+    }
     const settled=links.reduce((s,l)=>s+l.amount,0),remaining=p.voided_at?0:p.amount-settled;
     const days=remaining&&p.promise_date<asOf?Math.max(0,Math.floor((new Date(asOf)-new Date(p.promise_date))/86400000)):0;
     return {...p,raw_status:p.status,record_type:'plan',links,settled_amount:settled,remaining_amount:remaining,

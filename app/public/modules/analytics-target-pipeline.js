@@ -26,7 +26,8 @@ function targetMembers(S, owner, quarter) {
     .filter(member => salesMember(member) && (!owner || String(member.id) === owner))
     .map(member => {
       const quarterAmount = targets.get(String(member.id)) ?? null;
-      const monthlyAmount = quarterAmount === null ? null : Math.round(quarterAmount / 3);
+      const month=S.today.slice(0,7),allocation=(S.monthly_targets||[]).find(t=>String(t.user_id)===String(member.id)&&t.month===month);
+      const monthlyAmount = quarterAmount === null ? null : allocation?.amount??Math.round(quarterAmount / 3);
       return {member, amount: monthlyAmount, monthlyAmount, quarterAmount};
     });
 }

@@ -27,7 +27,7 @@ export function readCustomerTransfer({db,admin,scoped,owner},actor,id,params) {
   const opportunities=all(db,'SELECT id,name,stage,owner_id,updated_at FROM opportunities WHERE archived_at IS NULL AND customer_id=? AND owner_id IS ? ORDER BY id',customer.id,customer.owner_id);
   const contracts=all(db,'SELECT id,name,contract_no,lifecycle,owner_id,amount,terminated_at FROM contracts WHERE retired_at IS NULL AND customer_id=? AND owner_id IS ? ORDER BY id',customer.id,customer.owner_id).map(contract=>{
     const locks=contractLocks(db,contract.id);
-    const collected=one(db,"SELECT COALESCE(SUM(amount),0) amount FROM payments WHERE contract_id=? AND status='已到账'",contract.id).amount;
+    const collected=one(db,"SELECT COALESCE(SUM(amount),0) amount FROM net_receipts WHERE contract_id=? AND status='已到账'",contract.id).amount;
     return {...contract,collected,locked:locks.ownership,lock_message:locks.message,locked_periods:locks.periods,locked_performance_months:locks.performance_months};
   });
   const result={customer_id:customer.id,from_owner:{id:customer.owner_id,name:one(db,'SELECT name FROM users WHERE id=?',customer.owner_id)?.name||'未分配'},to_owner:{id:nextId,name:one(db,'SELECT name FROM users WHERE id=?',nextId).name},
@@ -107,6 +107,8 @@ export function handleCustomers(context) {
       short_name: text(b.short_name || "", "简称", 30, false),
       industry: text(b.industry || "", "行业", 40, false),
       region: text(b.region || "", "地区", 40, false),
+      detailed_address:text(b.detailed_address||'','详细地址',500,false),
+      address_note:text(b.address_note||'','楼栋楼层与到访备注',500,false),
       manual_level:b.manual_level?choice(b.manual_level,getRules().customer_levels,'手动客户等级'):null,
       owner_id: owner(b.owner_id, actor),
       status: "潜在",
@@ -121,6 +123,7 @@ export function handleCustomers(context) {
       updated_at: now(),
     });
     audit(actor, "创建客户", "customer", id, { name });
+    if(b.map_location)context.salesMap?.saveLocation(actor,id,b.map_location);
     context.companyProfiles?.initialize(id);
     return { id, message: "客户已创建" };
   }
@@ -132,7 +135,7 @@ export function handleCustomers(context) {
       "name",
       "short_name",
       "industry",
-      "region",
+      "region", "detailed_address", "address_note",
       "scale",
       "credit_code",
       "note",
@@ -142,7 +145,7 @@ export function handleCustomers(context) {
         row[k] = text(
           b[k],
           k === "name" ? "客户全称" : "字段",
-          ({note:2000,tags:500,compliance_flag:200})[k] ?? 120,
+          ({note:2000,tags:500,compliance_flag:200,detailed_address:500,address_note:500})[k] ?? 120,
           k === "name",
         );
     if (row.name&&normalizeCompanyName(row.name)!==normalizeCompanyName(c.name)) {
@@ -210,6 +213,7 @@ export function handleCustomers(context) {
       collaborationChange={before,after};
     }
     update("customers", c.id, row);
+    if(b.map_location)context.salesMap?.saveLocation(actor,c.id,b.map_location);
     audit(actor, "更新客户", "customer", c.id, {
       fields: Object.keys(row),
       reason: b.reason || "",

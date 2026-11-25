@@ -18,6 +18,8 @@
     "deploy": "deploy"
   },
   "files": [
+    "app/.env.example",
+    "app/Dockerfile",
     "app/package.json",
     "app/package-lock.json",
     "local/production-config.mjs",

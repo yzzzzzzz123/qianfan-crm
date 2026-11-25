@@ -97,8 +97,16 @@ export function handleContracts(context) {
     if(decision==='rejected')assert(request,'没有待处理的终止申请',409);
     else assert(b.confirmed===true,'请确认终止后仍保留原应收、实收及提成历史');
     if(request)update('contract_exit_requests',request.id,{status:decision,reviewed_by:actor.id,reviewed_at:now(),review_note:reason});
-    if(decision==='approved')update('contracts',c.id,{terminated_at:now(),termination_reason:reason});
-    audit(actor,decision==='approved'?'核对并终止合同（保留账务）':'退回合同终止申请','contract',c.id,{request_id:request?.id||null,reason,amount:c.amount,collected:one(db,"SELECT COALESCE(SUM(amount),0) amount FROM payments WHERE contract_id=? AND status='已到账'",c.id).amount});
+    if(decision==='approved'){
+      const receivable=b.termination_receivable===undefined?c.amount:cents(b.termination_receivable,'终止后仍应收金额',true);
+      assert(receivable<=c.amount,'终止后应收不能超过原合同总额');
+      const collected=one(db,'SELECT COALESCE(SUM(amount),0) n FROM net_receipts WHERE contract_id=?',c.id).n;
+      const plans=pendingPlans(db,c.id);
+      for(const plan of plans)update('payments',plan.id,{voided_at:now(),void_reason:'合同终止后重新核对应收与收款计划'});
+      update('contracts',c.id,{terminated_at:now(),termination_reason:reason,termination_receivable:receivable});
+      if(receivable>collected)insert('payments',{contract_id:c.id,amount:receivable-collected,status:'待到账',promise_date:b.promise_date?validDate(b.promise_date,'终止后预计收款日'):plans[0]?.promise_date||null,checkpoint_date:null,note:'合同终止后仍应收余款。'+reason,created_at:now()});
+    }
+    audit(actor,decision==='approved'?'核对并终止合同（保留账务）':'退回合同终止申请','contract',c.id,{request_id:request?.id||null,reason,amount:c.amount,collected:one(db,"SELECT COALESCE(SUM(amount),0) amount FROM net_receipts WHERE contract_id=? AND status='已到账'",c.id).amount});
     return {id:c.id,message:decision==='approved'?'合同已终止，原应收、实收、计划及提成记录保留；可继续核对历史款项':'终止申请已退回，合同保持原状'};
   }
   if((m=path.match(/^\/api\/contracts\/(\d+)\/maintenance$/))&&method==='PATCH')return maintainContract(context,Number(m[1]));
@@ -300,7 +308,7 @@ export function handleContracts(context) {
         assertUnsettled(db,i.contract_id,context);text(b.reason,'行项分类调整原因',1000);
         const c=scoped('contracts',i.contract_id,actor),items=all(db,'SELECT * FROM contract_items WHERE retired_at IS NULL AND contract_id=?',c.id).map(item=>item.id===i.id?{...item,kind:row.kind}:item);
         const split=contractSplit(c,items);assert(split.valid,'请先核对合同行项分类与金额');
-        const known=all(db,"SELECT amount,product_amount FROM payments WHERE contract_id=? AND status='已到账' AND product_amount IS NOT NULL",c.id);
+        const known=all(db,"SELECT amount,product_amount FROM net_receipts WHERE contract_id=? AND status='已到账' AND product_amount IS NOT NULL",c.id);
         assert(known.reduce((s,p)=>s+p.product_amount,0)<=split.product&&known.reduce((s,p)=>s+p.amount-p.product_amount,0)<=split.service,'分类变更会与已到账产品/服务分配冲突',409);
       }
     }

@@ -1,6 +1,7 @@
 import {badge, customerName, dateLabel, empty, esc, icon, money, plainMoney, sectionHead, stageBadge} from '../ui.js';
 import {businessDate, financeAmount, managementMonth, managementReport, memberMonthlyTarget} from './management-finance.js';
 import {workbenchForecast} from './workbench-view-model.js';
+import {cashMovementSummary,cashMovementReference} from './contract-cash.js';
 
 const amountKnown = value => typeof value === 'number' && Number.isFinite(value);
 const rowAmount = row => row.amount;
@@ -36,7 +37,8 @@ function personalModel(S, P) {
   const receipts = report.receipts.map(({contract, payment}) => ({record: contract, payment, amount: payment.amount, date: businessDate(payment.pay_date)}));
   const plans = current ? report.plans.filter(plan => plan.date && plan.date.slice(0, 7) <= month) : [];
   const target = memberMonthlyTarget(S, member.id, month);
-  return {...scope, current, expected, signed, receipts, plans, target};
+  const targetAllocated=(S.monthly_targets||[]).some(t=>Number(t.user_id)===Number(member.id)&&t.month===month);
+  return {...scope, current, expected, signed, receipts, plans, target,targetAllocated};
 }
 
 function amountDisplay(rows, compact = false) {
@@ -59,7 +61,7 @@ function detailRow(S, type, row) {
   const action = {signed: 'contract', receipts: 'collection', expected: 'opportunity'}[type];
   const title = record.name || record.contract_no || (type === 'expected' ? '商机名称待补' : '合同名称待补');
   const customer = record.customer_name || customerName(S, record.customer_id);
-  const context = [customer, dateLabel(date), payment?.id ? `到账 #${payment.id}` : ''].filter(Boolean).join(' · ');
+  const context = [customer, dateLabel(date), cashMovementReference(payment)].filter(Boolean).join(' · ');
   return `<li class="management-list-row"><div>
     ${recordButton(action, record, title)} ${type === 'expected' ? stageBadge(record.stage) : ''}
     <p>${esc(context)}</p>${type === 'expected' ? `<small>${esc(record.next_action?.trim() || '下一步待安排')}</small>` : ''}
@@ -95,6 +97,10 @@ function card(label, value, hint, id = '') {
 function metricHint(model, id) {
   const rows = model[id];
   const {missing} = financeAmount(rows, rowAmount);
+  if(id==='receipts'){
+    const cash=cashMovementSummary(rows.map(r=>r.payment));
+    return `${cash.countText} · 按${cash.dateBasis}${missing?` · ${missing} 项金额待核对`:''}`;
+  }
   return `${rows.length} ${metrics[id].unit}${missing ? ` · ${missing} 项金额待核对` : ` · 按${metrics[id].date}`}`;
 }
 
@@ -105,13 +111,13 @@ function personalMetrics(model) {
   const gap = achieved === null ? null : Math.max(0, target - total);
   const gapHint = achieved === null ? '按月目标和新签实绩计算' : `达成率 ${Math.round(achieved * 100)}%`;
   const targetCard = member.role === 'sales'
-    ? card('月度目标', target > 0 ? money(target, true) : '待设置', '季度目标折算月度')
+    ? card('月度目标', target != null ? money(target, true) : '待设置', model.targetAllocated?'月度分配目标':'季度目标折算月度')
     : card('月度目标', '—', '适用于销售成员');
   return `<section class="management-metrics personal-metrics" aria-label="个人月度概览">
     ${targetCard}
     ${card('新签实绩', amountDisplay(signed, true), metricHint(model, 'signed'), 'signed')}
     ${card('目标差额', gap === null ? '—' : gap === 0 ? '已达成' : money(gap, true), gapHint)}
-    ${card('实际到账', amountDisplay(receipts, true), metricHint(model, 'receipts'), 'receipts')}
+    ${card(cashMovementSummary(receipts.map(r=>r.payment)).label, amountDisplay(receipts, true), metricHint(model, 'receipts'), 'receipts')}
     ${current ? card('预计本月签约', amountDisplay(expected, true), metricHint(model, 'expected'), 'expected')
       : card('预计签约', '—', '历史预计金额未留存')}
   </section>`;
@@ -148,7 +154,8 @@ export function personalDetail(S, P, id) {
   if (!Object.hasOwn(metrics, id)) return '';
   const model = personalModel(S, P);
   if (!model.member || id === 'expected' && !model.current) return '';
-  const {label, date, unit} = metrics[id];
+  const cash=id==='receipts'?cashMovementSummary(model.receipts.map(r=>r.payment)):null;
+  const {label, date, unit} = cash?{label:cash.label,date:cash.dateBasis,unit:'笔资金记录'}:metrics[id];
   const rows = model[id];
   return `<header class="dialog-head"><div><h2>${esc(label)}</h2><p>${esc(model.member.name)} · ${esc(model.month)} · 按${esc(date)}</p></div>
       <button type="button" class="icon-btn" data-action="close" aria-label="关闭">${icon('close')}</button></header>

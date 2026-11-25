@@ -3,6 +3,7 @@ import { analyticsManagementModel } from './management-analytics-model.js';
 import { financeAmount } from './management-finance.js';
 import { analyticsContractCash, analyticsContractCashDetail } from './analytics-contract-cash.js';
 import { analyticsDecisions } from './analytics-decisions.js';
+import {cashMovementSummary,cashMovementReference} from './contract-cash.js';
 
 const prefixes = { 'this-month': '本月', 'last-month': '上月', 'this-quarter': '本季度', custom: '区间' };
 const selectedPreset = P => P.from || P.to ? 'custom' : P.managementPreset || 'this-month';
@@ -70,13 +71,14 @@ function metric(id, label, value, note, symbol, tone = '') {
 function cashMetrics(S, P, {report, cash}) {
   const prefix = prefixes[selectedPreset(P)];
   const receiptAmount = row => row.payment.amount;
+  const movements=cashMovementSummary(report.receipts.map(r=>r.payment));
   return `<section class="management-section analytics-section">
     ${sectionHead('回款风险', `风险截至 ${S.today} · 按未核销计划及待安排余额统计`)}
     <div class="management-metrics analytics-metrics${report.invalid ? ' management-three' : ''}">
       ${metric('overdue', '已逾期未收', metricAmount(cash.overdue), `${cash.overdue.length} 笔计划 · 含跨月逾期${reviewNote(cash.overdue)}`, 'alert', cash.overdue.length ? 'risk' : '')}
       ${metric('upcoming', '未来 7 天到期', metricAmount(cash.upcoming), `${cash.upcoming.length} 笔计划 · 含今天${reviewNote(cash.upcoming)}`, 'clock')}
       ${metric('unplanned', '未安排收款计划', metricAmount(cash.unplanned), `${cash.unplanned.length} 份合同 · 待安排余额${missingNote(cash.unplanned)}`, 'contracts')}
-      ${report.invalid ? '' : metric('receipts', prefix + '实际到账', metricAmount(report.receipts, receiptAmount), `${report.receipts.length} 笔到账 · 按实际到账日${missingNote(report.receipts, receiptAmount)}`, 'wallet')}
+      ${report.invalid ? '' : metric('receipts', prefix + movements.label, metricAmount(report.receipts, receiptAmount), `${movements.countText} · 按${movements.dateBasis}${missingNote(report.receipts, receiptAmount)}`, 'wallet')}
     </div>
   </section>`;
 }
@@ -191,7 +193,7 @@ function signedRow(S, id, row) {
   const record = receipt ? row.contract : row;
   const amount = receipt ? row.payment.amount : record.amount;
   const date = receipt ? row.payment.pay_date : record.sign_date;
-  const reference = receipt && row.payment.id ? `到账 #${row.payment.id}` : '';
+  const reference = receipt ? cashMovementReference(row.payment) : '';
   return `<li class="management-list-row analytics-list-row"><div>
     ${recordButton(receipt ? 'collection' : 'contract', record, record.name || record.contract_no || recordCustomer(S, record))}
     <small>${esc([recordCustomer(S, record), salesName(S, record), displayDate(date), reference].filter(Boolean).join(' · '))}</small>
@@ -444,8 +446,9 @@ export function analyticsDetail(S, P, id) {
   if (opportunity) return opportunity;
   if (id === 'receipts') {
     if (report.invalid) return '';
-    return drawer(S, P, report, prefixes[selectedPreset(P)] + '实际到账', rangeLabel(report.range) + ' · 按实际到账日',
-      detailTotal(report.receipts, '笔到账', row => row.payment.amount) + list(report.receipts, row => signedRow(S, id, row)));
+    const movements=cashMovementSummary(report.receipts.map(r=>r.payment));
+    return drawer(S, P, report, prefixes[selectedPreset(P)] + movements.label, rangeLabel(report.range) + ' · 按'+movements.dateBasis,
+      detailTotal(report.receipts, '笔资金记录', row => row.payment.amount) + list(report.receipts, row => signedRow(S, id, row)));
   }
   const cashTitles = { overdue: '已逾期未收', upcoming: '未来 7 天到期', unplanned: '未安排收款计划', priority: '优先催收清单' };
   if (!Object.hasOwn(cashTitles, id)) return analyticsContractCashDetail(S, P, data, id);

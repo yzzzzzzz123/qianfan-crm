@@ -114,6 +114,7 @@ export function funnelPage(S, P = {}) {
     ${controls}
     <p class="management-segment-context">截至 ${esc(S.today)} · 日期按商机创建时间筛选。赢单金额取当前可见的有效关联合同。</p>
     ${segmentCards(action, summaryCards(data))}
+    ${transitionPanel(S,P)}
     <section class="panel">
       ${sectionHead('当前阶段分布', '每条商机按当前阶段归类。点阶段查看商机。')}
       <div class="management-stage-grid">${data.stages.map((stage, index) => stageCard(S, data, stage, index)).join('')}</div>
@@ -129,6 +130,11 @@ export function funnelPage(S, P = {}) {
 }
 
 export function funnelDetail(S, P, id) {
+  if(id.startsWith('transition-')){
+    const group=transitionData(S,P)[Number(id.slice(11))];
+    if(!group)return '';
+    return segmentDrawer(group.from+' → '+group.to,`${group.rows.length} 条商机 · 按阶段变更日期`,segmentList(group.rows,row=>opportunityRow(S,row.opportunity)));
+  }
   if (dateRangeError(P)) return '';
   const data = model(S, P);
   const stage = /^stage-(\d+)$/.exec(id);
@@ -138,4 +144,36 @@ export function funnelDetail(S, P, id) {
   const rows = stageName ? data.all.filter(o => stageOf(o.stage) === stageName) : card.rows;
   const note = stageName ? `${rows.length} 条商机 · 截至 ${S.today}` : `${card.value} · ${card.note}`;
   return segmentDrawer(stageName || card.title, note, segmentList(rows, o => opportunityRow(S, o)));
+}
+
+export function transitionData(S,P={}) {
+  const opportunities=new Map(scope(S,{...P,from:'',to:''}).map(o=>[Number(o.id),o]));
+  const all=(S.stageHistory||[]).slice().sort((a,b)=>String(a.at).localeCompare(String(b.at))||a.id-b.id);
+  const groups=new Map();
+  for(let i=0;i<all.length;i++){
+    const event=all[i],date=businessDate(event.at),opportunity=opportunities.get(Number(event.opportunity_id));
+    if(!opportunity||!event.from_stage||event.from_stage===event.to_stage||!date||date>S.today||P.from&&date<P.from||P.to&&date>P.to)continue;
+    const key=event.from_stage+'\0'+event.to_stage;
+    if(!groups.has(key))groups.set(key,{from:event.from_stage,to:event.to_stage,rows:[]});
+    const group=groups.get(key);
+    if(group.rows.some(row=>row.opportunity.id===opportunity.id))continue;
+    const entered=all.slice(0,i).findLast(row=>row.opportunity_id===event.opportunity_id&&row.to_stage===event.from_stage);
+    const duration=entered?Math.max(0,(Date.parse(event.at)-Date.parse(entered.at))/86400000):null;
+    group.rows.push({opportunity,event,date,duration});
+  }
+  return [...groups.values()];
+}
+
+function transitionPanel(S,P) {
+  const groups=transitionData(S,P);
+  const fromTotals=new Map();
+  for(const group of groups){
+    if(!fromTotals.has(group.from))fromTotals.set(group.from,new Set());
+    for(const row of group.rows)fromTotals.get(group.from).add(row.opportunity.id);
+  }
+  return `<section class="panel transition-panel">${sectionHead('期间阶段推进','按阶段变更日期统计。占比以本期离开该阶段的去重商机数为分母。点击查看原始商机。')}${groups.length?`<div class="table-scroll"><table class="data-table"><thead><tr><th>阶段路径</th><th>商机数</th><th>离开该阶段的占比</th><th>平均停留</th><th>明细</th></tr></thead><tbody>${groups.map((group,i)=>{
+    const durations=group.rows.map(r=>r.duration).filter(v=>v!==null);
+    const average=durations.length?Math.round(durations.reduce((s,v)=>s+v,0)/durations.length*10)/10:null;
+    return `<tr><td>${esc(group.from)} → ${esc(group.to)}</td><td>${group.rows.length}</td><td>${Math.round(group.rows.length/fromTotals.get(group.from).size*100)}%</td><td>${average==null?'历史入阶段日期待补':average+' 天'}</td><td><button type="button" class="text-link" data-action="management-funnel-detail" data-id="transition-${i}">查看商机</button></td></tr>`;
+  }).join('')}</tbody></table></div>`:empty('本期暂无可用阶段推进记录','调整日期区间后查看，历史覆盖情况见下方。')}</section>`;
 }

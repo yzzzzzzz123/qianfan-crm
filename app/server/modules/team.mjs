@@ -24,6 +24,17 @@ export function handleTeam(context) {
       q,
       amount,
     );
+    const allocations=b.monthly_amounts;
+    const months=[0,1,2].map(offset=>q.slice(0,4)+'-'+String(startMonth+offset).padStart(2,'0'));
+    if(allocations!==undefined){
+      assert(Array.isArray(allocations)&&allocations.length===3,'请填写季度的三个月目标');
+      const values=allocations.map(v=>cents(v,'月度目标',true));
+      assert(values.reduce((sum,v)=>sum+v,0)===amount,'三个月目标合计须等于季度目标');
+      for(let i=0;i<3;i++)run(db,'INSERT INTO monthly_targets VALUES(?,?,?) ON CONFLICT(user_id,month) DO UPDATE SET amount=excluded.amount',u.id,months[i],values[i]);
+    }else if(months.some(month=>one(db,'SELECT 1 FROM monthly_targets WHERE user_id=? AND month=?',u.id,month))){
+      const base=Math.floor(amount/3);
+      for(let i=0;i<3;i++)run(db,'UPDATE monthly_targets SET amount=? WHERE user_id=? AND month=?',i===2?amount-base*2:base,u.id,months[i]);
+    }
     audit(actor, "配置季度目标", "user", u.id, { quarter: q, amount });
     return { message: "季度目标已保存" };
   }

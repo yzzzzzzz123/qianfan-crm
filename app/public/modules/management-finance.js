@@ -1,3 +1,4 @@
+import {cashMovements} from './contract-cash.js';
 import { isClosedStage } from '../ui.js';
 import { isOpenPlan, planRemaining } from './collection-forms.js';
 
@@ -53,6 +54,8 @@ export function financeAmount(rows, get) {
 export function memberMonthlyTarget(S, owner, month) {
   const quarter = `${month.slice(0, 4)}Q${Math.ceil(Number(month.slice(5, 7)) / 3)}`;
   const target = (S.targets || []).find(t => Number(t.user_id) === Number(owner) && t.quarter === quarter);
+  const allocation=(S.monthly_targets||[]).find(t=>Number(t.user_id)===Number(owner)&&t.month===month);
+  if(allocation)return allocation.amount;
   if (target?.amount > 0) return Math.round(target.amount / 3);
   const performance = (S.performance || []).find(p => Number(p.user_id) === Number(owner) && p.month === month);
   return performance?.monthly_target > 0 ? performance.monthly_target : null;
@@ -76,10 +79,11 @@ export function managementReport(S, P = {}) {
   const contracts = (S.contracts || []).filter(c => !c.retired_at && c.lifecycle !== '草稿' &&
     matches(c, c.sale_type || opportunities.get(Number(c.opportunity_id))?.sale_type));
   const signed = contracts.filter(c => {
+    if(c.terminated_at)return false;
     const date = businessDate(c.sign_date);
     return inRange(date) && date <= today;
   }).sort((a, b) => b.sign_date.localeCompare(a.sign_date));
-  const receipts = contracts.flatMap(contract => (contract.payments || []).flatMap(payment => {
+  const receipts = contracts.flatMap(contract => cashMovements(contract).flatMap(payment => {
     const date = businessDate(payment.pay_date);
     return payment.status === '已到账' && payment.record_type !== 'plan' && !payment.voided_at && inRange(date) && date <= today
       ? [{ contract, payment }] : [];

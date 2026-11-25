@@ -24,7 +24,8 @@ export function commissionInputs(db,month){
   const own=contracts.filter(c=>c.owner_id===u.id),ids=new Set(own.map(c=>c.id));
   const actual=payments.filter(p=>ids.has(p.contract_id)&&p.status==='已到账'&&p.pay_date?.startsWith(month));
   const pending=claims.filter(p=>p.sales_id===u.id);
-  return {sales_id:u.id,name:u.name,contract_count:own.length,contract_amount:own.reduce((s,c)=>s+c.amount,0),signed_amount:own.filter(c=>c.sign_date?.startsWith(month)).reduce((s,c)=>s+c.amount,0),receipt_count:actual.length,received_amount:actual.reduce((s,p)=>s+p.amount,0),source_claim_amount:pending.reduce((s,p)=>s+p.amount,0),source_claims:pending,contracts:own.map(c=>({id:c.id,contract_no:c.contract_no,name:c.name,amount:c.amount,sign_date:c.sign_date}))};
+  const refunded=all(db,'SELECT r.amount,p.contract_id FROM payment_refunds r JOIN payments p ON p.id=r.receipt_id WHERE r.voided_at IS NULL AND r.refund_date LIKE ?',month+'-%').filter(r=>ids.has(r.contract_id)).reduce((sum,r)=>sum+r.amount,0);
+  return {sales_id:u.id,name:u.name,contract_count:own.length,contract_amount:own.reduce((s,c)=>s+c.amount,0),signed_amount:own.filter(c=>!c.terminated_at&&c.sign_date?.startsWith(month)).reduce((s,c)=>s+c.amount,0),receipt_count:actual.length,received_amount:actual.reduce((s,p)=>s+p.amount,0)-refunded,source_claim_amount:pending.reduce((s,p)=>s+p.amount,0),source_claims:pending,contracts:own.map(c=>({id:c.id,contract_no:c.contract_no,name:c.name,amount:c.amount,sign_date:c.sign_date}))};
  });
  return {claims,basis,split};
 }

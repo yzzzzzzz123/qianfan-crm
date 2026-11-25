@@ -32,7 +32,7 @@ def safe_name(name):
                  'uploads', 'logs', '.git', '__pycache__', '.env'}
     if (not parts or name.startswith('/') or '\\' in name or
             any(part in {'.', '..'} or part.lower() in forbidden for part in parts) or
-            any(part.lower().startswith('.env.') for part in parts) or
+            (name != 'app/.env.example' and any(part.lower().startswith('.env.') for part in parts)) or
             name.lower().endswith(('.sqlite', '.sqlite3', '.db', '.pem', '.key', '.pyc'))):
         raise ValueError('Protected or unsafe source path: ' + name)
     return name
@@ -128,7 +128,7 @@ def digest(path):
 def allowed(name):
  parts=PurePosixPath(name).parts
  blocked={'data','.data','.private','runtime','node_modules','backups','uploads','logs','.git','__pycache__','.env'}
- if not parts or name.startswith('/') or '\\' in name or any(x in {'.','..'} or x.lower() in blocked or x.lower().startswith('.env.') for x in parts):return False
+ if not parts or name.startswith('/') or '\\' in name or any(x in {'.','..'} or x.lower() in blocked or (x.lower().startswith('.env.') and name!='app/.env.example') for x in parts):return False
  if name.lower().endswith(('.sqlite','.sqlite3','.db','.pem','.key','.pyc')):return False
  return name in p['files'] or any(name.startswith(t+'/') for t in p['folders'].values())
 root=Path(p['rootfs']);release_root=root/p['releaseRoot'].lstrip('/')
@@ -191,17 +191,18 @@ print(json.dumps({'activeRelease':str(active),'workingDirectory':working,'servic
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', required=True, help='New directory beneath this project runtime/sync/')
+    parser.add_argument('--output', required=True, help='New directory beneath D:/CodexRuntime/qianfan-crm/')
     parser.add_argument('--bundle', action='store_true', help='Freeze a code-only archive')
     parser.add_argument('--compare', action='store_true', help='Read actual server release and source hashes; no writes')
     args = parser.parse_args()
+    permitted = Path('D:/CodexRuntime') / PROFILE['project']
     output = Path(args.output)
     if not output.is_absolute():
-        output = PROJECT_ROOT / output
+        output = permitted / output
     output = output.resolve()
-    permitted = (PROJECT_ROOT / 'runtime/sync').resolve()
+    permitted = permitted.resolve()
     if output == permitted or not output.is_relative_to(permitted) or output.exists():
-        raise RuntimeError('Output must be a new directory below this project runtime/sync/')
+        raise RuntimeError('Output must be a new directory below D:/CodexRuntime/' + PROFILE['project'] + '/')
     files = source_files()
     manifest = {name: sha(path) for name, path in files.items()}
     now = datetime.now(timezone.utc)

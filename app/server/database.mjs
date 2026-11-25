@@ -1,3 +1,4 @@
+import {migrateSalesMap} from './sales-map-schema.mjs';
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,6 +31,8 @@ import {migrateNetProfit} from './net-profit-schema.mjs';
 import {migrateProfitAdmin} from './profit-schema.mjs';
 import {migrateCollectionLedger} from './collection-ledger-schema.mjs';
 import {migrateActivityCorrections} from './activity-correction-schema.mjs';
+import {migrateCommissionMonths} from './commission-month-schema.mjs';
+import {migrateBusinessClosure} from './business-closure-schema.mjs';
 import {migrateWinReports} from './win-report-schema.mjs';
 
 export function openDatabase(filename) {
@@ -131,6 +134,9 @@ export function openDatabase(filename) {
   migrateContractExpenses(db);
   migrateActivityCorrections(db);
   migrateWinReports(db);
+  migrateBusinessClosure(db);
+  migrateCommissionMonths(db);
+  migrateSalesMap(db);
   return db;
   } catch(error) {db.close();throw error;}
 }

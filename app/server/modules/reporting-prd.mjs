@@ -1,3 +1,4 @@
+import {cashMovements,receivableAmount} from '../../public/modules/contract-cash.js';
 import {expenseDetailCounts} from './contract-expenses.mjs';
 import { all, one } from '../database.mjs';
 import { code, risk, period, quarter, today, now, STAGES } from '../domain.mjs';
@@ -21,8 +22,8 @@ export {contractFinancials} from '../contract-financials.mjs';
 export function contractDashboard(contracts,month,asOf=today()) {
   const included=contracts.filter(c=>!c.retired_at&&c.lifecycle!=='草稿');
   return {month,
-    signed_amount:sum(included.filter(c=>c.sign_date?.startsWith(month+'-')),c=>c.amount),
-    received_amount:sum(included.flatMap(c=>c.payments).filter(p=>p.status==='已到账'&&p.pay_date?.startsWith(month+'-')),p=>p.amount),
+    signed_amount:sum(included.filter(c=>!c.terminated_at&&c.sign_date?.startsWith(month+'-')),c=>c.amount),
+    received_amount:sum(included.flatMap(c=>cashMovements(c)).filter(p=>p.pay_date?.startsWith(month+'-')),p=>p.amount),
     outstanding_amount:sum(included,c=>c.outstanding),
     expiring_amount:sum(included.filter(c=>c.valid_until?.startsWith(month+'-')),c=>c.amount),
     overdue_amount:sum(included.filter(c=>c.outstanding>0),c=>Math.min(c.outstanding,sum(c.payments.filter(p=>['待到账','逾期'].includes(p.status)&&p.promise_date&&p.promise_date<asOf),p=>p.remaining_amount??p.amount))),
@@ -191,7 +192,7 @@ export function buildState(context,actor) {
   }));
   const contracts=all(db,'SELECT c.*,customer.name AS customer_name FROM contracts c JOIN customers customer ON customer.id=c.customer_id WHERE c.retired_at IS NULL ORDER BY c.id DESC').filter(c=>isAdmin||(isPm?c.collaborator_pm===actor.id||linkedCustomers.has(c.customer_id):c.owner_id===actor.id)).map(c=>{
     const payments=ledgerPayments(db,c.id);
-    const collected=sum(payments.filter(p=>p.status==='已到账'),p=>p.amount);
+    const collected=sum(payments.filter(p=>p.status==='已到账'),p=>p.net_amount??p.amount),receivable=receivableAmount(c);
     const rawItems=all(db,'SELECT * FROM contract_items WHERE retired_at IS NULL AND contract_id=?',c.id);
     const expenseCounts=expenseDetailCounts(db,c.id);
     const items=rawItems.map(i=>{if(!isPm)return {...i,expense_detail_count:expenseCounts.get(i.id)||0};const {rate,margin,margin_before_expense,business_expense,...safe}=i;return safe;});
@@ -203,9 +204,9 @@ export function buildState(context,actor) {
     const plans=payments.filter(p=>p.record_type==='plan'),planned=plans.reduce((s,p)=>s+p.remaining_amount,0);
     const expectedDates=plans.filter(p=>p.remaining_amount>0&&p.promise_date).map(p=>p.promise_date).sort();
     const history=all(db,'SELECT a.id,a.action,a.detail,a.created_at,u.name user_name FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE a.entity=\'contract\' AND a.entity_id=? ORDER BY a.id DESC LIMIT 30',c.id).map(({detail,...row})=>({...row,...(!isPm?{detail:JSON.parse(detail||'{}')}:{})}));
-    return {...c,...financials,sources:sources('contract',c.id),attachments,can_read_sources:!isPm,can_download_attachments:!isPm,code:c.contract_no||code('HT',c.id,c.created_at),items,payments,plans,collected,collection_status:collected===0?'未回款':collected<c.amount?'部分回款':'已结清',received_status:collected===0?'否':collected<c.amount?'部分回款':'是',outstanding:c.amount-collected,last_received_at:receivedDates.at(-1)||null,next_expected_at:expectedDates[0]||null,renewal_days:days,renewal_due:days!==null&&days<=30,margin_unknown:marginUnknown,margin:financials.total_margin,...contractSourceFields(c,rawItems,payments,importedSources.contracts.get(c.id),{hideMargin:isPm}),
+    return {...c,...financials,sources:sources('contract',c.id),attachments,can_read_sources:!isPm,can_download_attachments:!isPm,code:c.contract_no||code('HT',c.id,c.created_at),items,payments,plans,collected,collection_status:collected===0?'未回款':collected<receivable?'部分回款':'已结清',received_status:collected===0?'否':collected<receivable?'部分回款':'是',receivable_amount:receivable,outstanding:Math.max(0,receivable-collected),refund_due:Math.max(0,collected-receivable),last_received_at:receivedDates.at(-1)||null,next_expected_at:expectedDates[0]||null,renewal_days:days,renewal_due:days!==null&&days<=30,margin_unknown:marginUnknown,margin:financials.total_margin,...contractSourceFields(c,rawItems,payments,importedSources.contracts.get(c.id),{hideMargin:isPm}),
       retired_items:!isPm?all(db,'SELECT * FROM contract_items WHERE contract_id=? AND retired_at IS NOT NULL',c.id):[],locks:contractLocks(db,c.id),history,termination_request:one(db,'SELECT r.*,u.name requested_by_name FROM contract_exit_requests r LEFT JOIN users u ON u.id=r.requested_by WHERE r.contract_id=? ORDER BY r.id DESC LIMIT 1',c.id)||null,
-      planned_remaining:planned,unplanned_amount:Math.max(0,c.amount-collected-planned),needs_plan_review:planned>c.amount-collected,
+      planned_remaining:planned,unplanned_amount:Math.max(0,receivable-collected-planned),needs_plan_review:planned>Math.max(0,receivable-collected),
     };
   });
   for(const opportunity of opportunities){
@@ -216,7 +217,7 @@ export function buildState(context,actor) {
   const team=users.filter(u=>u.active&&(u.role==='sales'||u.id===managerId(db,rules))&&(isAdmin||u.id===actor.id)).map(u=>{
     const o=opportunities.filter(o=>o.owner_id===u.id),c=contracts.filter(c=>c.owner_id===u.id&&c.lifecycle!=='草稿');
     const review=performance.find(p=>p.user_id===u.id);
-    return {...u,process:review?.process||{raw:0,weighted:0,meeting:0,visit:0,quote:0,funnelCount:0},performance:review||null,pipeline:sum(o.filter(o=>!['赢单','输单','搁置'].includes(o.stage)),o=>o.amount),activeCount:o.filter(o=>!['赢单','输单','搁置'].includes(o.stage)).length,riskCount:o.filter(o=>o.risk.level!=='normal').length,followCount:activities.filter(a=>a.source_withdrawn!==true&&o.some(o=>o.id===a.opportunity_id)&&elapsed(a.activity_date)<=7&&a.activity_type!=='系统').length,signed:sum(c.filter(c=>c.sign_date.startsWith(month)),c=>c.amount),collected:sum(c.flatMap(c=>c.payments).filter(p=>p.status==='已到账'&&p.pay_date?.startsWith(month)),p=>p.amount),target:one(db,'SELECT amount FROM targets WHERE user_id=? AND quarter=?',u.id,quarter())?.amount||0,sourceCoverage:[...new Set(events.filter(e=>o.some(o=>o.id===e.opportunity_id)&&elapsed(e.activity_date)<=7).map(e=>e.source))]};
+    return {...u,process:review?.process||{raw:0,weighted:0,meeting:0,visit:0,quote:0,funnelCount:0},performance:review||null,pipeline:sum(o.filter(o=>!['赢单','输单','搁置'].includes(o.stage)),o=>o.amount),activeCount:o.filter(o=>!['赢单','输单','搁置'].includes(o.stage)).length,riskCount:o.filter(o=>o.risk.level!=='normal').length,followCount:activities.filter(a=>a.source_withdrawn!==true&&o.some(o=>o.id===a.opportunity_id)&&elapsed(a.activity_date)<=7&&a.activity_type!=='系统').length,signed:sum(c.filter(c=>!c.terminated_at&&c.sign_date.startsWith(month)),c=>c.amount),collected:sum(c.flatMap(c=>cashMovements(c)).filter(p=>p.pay_date?.startsWith(month)),p=>p.amount),target:one(db,'SELECT amount FROM targets WHERE user_id=? AND quarter=?',u.id,quarter())?.amount||0,sourceCoverage:[...new Set(events.filter(e=>o.some(o=>o.id===e.opportunity_id)&&elapsed(e.activity_date)<=7).map(e=>e.source))]};
   });
   const commission=isPm?{previews:[],batches:[]}:commissionPreview(db,rules,actor,context.commissionPeriod);
   const imported=importHistory(db,actor,{customer:customers.filter(c=>!c.shared),contact:contactsRaw.filter(c=>customerIds.has(c.customer_id)),opportunity:opportunities,activity:activities,quote:quotes,contract:contracts,contract_item:contracts.flatMap(c=>c.items),payment:contracts.flatMap(c=>c.payments),attachment:contracts.flatMap(c=>c.attachments),commission:commission.batches});

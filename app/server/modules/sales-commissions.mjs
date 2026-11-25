@@ -102,7 +102,7 @@ export function realtimeTeamCommissionPreview(preview) {
   const evidence=preview.evidence.map(({diagnostics,...receipt})=>{
     for(const diagnostic of diagnostics){
       const code=diagnostic.code==='team_service_margin_missing'?'margin_missing':diagnostic.code;
-      record(receipt,code,diagnostic.message,receiptDiagnosticDetails(receipt,diagnostic,receipt.sign_date));
+      record(receipt,code,diagnostic.message,{...receiptDiagnosticDetails(receipt,diagnostic,receipt.sign_date),pending:diagnostic.pending??true});
     }
     if(receipt.source_basis)record(receipt,'source_split','合同明细尚待补齐，当前仅按已核验来源暂算');
     if(receipt.terminated_at)record(receipt,'contract_terminated','合同已终止，仍按保留的实际到账核对提成',{pending:false});

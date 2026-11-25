@@ -3,6 +3,7 @@ import { canManageContract } from './contract-access.js';
 import { pipeline } from './shared.js';
 import { workbenchForecast, workbenchModel } from './workbench-view-model.js';
 import { workbenchRecent } from './workbench-recent.js';
+import {cashMovementSummary,cashMovementReference} from './contract-cash.js';
 
 const buckets = [
   ['overdue', '已逾期'],
@@ -53,6 +54,10 @@ function metrics(S, model) {
   ].map(([id, symbol, unit, basis]) => {
     const rows = model[id], { total, missing } = summarize(rows, metricAmounts[id]);
     const value = rows.length && missing === rows.length ? '待核对' : money(total, true);
+    if(id==='receipts'){
+      const cash=cashMovementSummary(rows.map(r=>r.payment));
+      return metricCard(id,'本月'+cash.label,value,`${cash.countText} · 按${cash.dateBasis}`,symbol);
+    }
     return metricCard(id, metricTitles[id], value, `${rows.length} ${unit} · ${missing ? `${missing} 项金额待补` : basis}`, symbol);
   });
   return `<section class="workbench-metrics" aria-label="${esc(scopeLabel(S, model.owner))} · ${model.month}业务概览">
@@ -154,18 +159,19 @@ export function workbenchMetricDetail(S, owner, id) {
   const rows = model[id];
   const { total, missing } = summarize(rows, metricAmounts[id]);
   const totalText = missing && missing === rows.length ? '金额待核对' : `${missing ? '已知金额 ' : '合计 '}${plainMoney(total)}`;
-  const dateBasis = { expected: '预计签约日', signed: '签约日', receipts: '实际到账日' }[id];
+  const cash=id==='receipts'?cashMovementSummary(rows.map(r=>r.payment)):null;
+  const dateBasis = cash?.dateBasis||{ expected: '预计签约日', signed: '签约日' }[id];
   const body = rows.map(row => {
     const isReceipt = id === 'receipts';
     const record = isReceipt ? row.contract : row;
     const action = { expected: 'opportunity', signed: 'contract', receipts: 'collection' }[id];
     const date = { expected: record.expected_date, signed: record.sign_date, receipts: row.payment?.pay_date }[id];
     return `<li><div>${detailButton(customer(S, record), action, record.id)}
-      <p>${esc(record.name || '名称待补')}${isReceipt && row.payment.id ? ` · 到账 #${esc(row.payment.id)}` : ''}</p>
+      <p>${esc(record.name || '名称待补')}${isReceipt?` · ${esc(cashMovementReference(row.payment))}`:''}</p>
       <small>${esc([date?.slice(0, 10), S.actor.role === 'admin' ? salesName(S, record) : ''].filter(Boolean).join(' · '))}</small>
       </div><strong>${esc(amountText(metricAmounts[id](row)))}</strong></li>`;
   }).join('');
-  return `<header class="dialog-head"><div><h2>${metricTitles[id]}</h2>
+  return `<header class="dialog-head"><div><h2>${cash?'本月'+cash.label:metricTitles[id]}</h2>
       <p>${esc(scopeLabel(S, model.owner))} · ${model.month} · 按${dateBasis}</p></div>
       <button type="button" class="icon-btn" data-action="close" aria-label="关闭">${icon('close')}</button></header>
     <div class="dialog-body workbench-detail"><p class="workbench-detail-total">${rows.length} 项 · ${totalText}${missing ? ` · ${missing} 项金额待补` : ''}</p>
