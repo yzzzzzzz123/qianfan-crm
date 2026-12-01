@@ -3,9 +3,10 @@ import {today} from '../domain.mjs';
 import {effectiveContractFinancials} from '../contract-financials.mjs';
 import {qfcrmSourceFields} from '../qfcrm-source-fields.mjs';
 import {commissionInputs} from './commission-inputs.mjs';
+import {isServiceItem} from '../sales-policy.mjs';
 
 export const RECEIPT_MARGIN_SCHEME='sales-receipt-margin-v2';
-export const isServiceItem=i=>['定开','运维'].includes(i.kind);
+export {isServiceItem};
 const known=v=>Number.isSafeInteger(v)&&v>=0;
 const receiptRef=(p,code)=>({payment_id:p.id,amount:p.amount,date:p.pay_date||null,code});
 const missingDate='已到账记录缺少到账日期，未计入当月金额';
@@ -88,7 +89,7 @@ export function receiptMarginLedger(db,month){
             else addIssue('margin_missing','产品毛利率缺失，产品回款毛利待核对');
             if(service===0)sg=0;
             else if(serviceConfirmed&&serviceKnown){const next=roundedRatio(cumulativeService,Math.max(0,financials.service_margin),financials.service_amount);sg=next-serviceGross;serviceGross=next;}
-            else if(!serviceConfirmed)addIssue('contract_items_incomplete','服务分类待核对：仅定开、运维属于开发运维；实施、交付及未分类不自动计提');
+            else if(!serviceConfirmed)addIssue('contract_items_incomplete','服务分类待核对：实施、交付、定开、运维统一按服务计提，未分类明细需补齐');
             else addIssue('team_service_margin_missing','服务毛利或服务金额缺失，团队服务回款毛利待核对');
           }
         }

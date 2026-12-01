@@ -84,10 +84,11 @@ test('产品和服务分期跨月累计取分币差额，同一流水反复读�
  assert.equal(receiptMarginLedger(f.db,'2026-11').rows.find(r=>r.contract_id===half).product_gross_margin,0);
 });
 
-test('混合回款缺分配不猜，实施交付未分类不自动当开发运维，缺毛利不默认为零',async t=>{
+test('混合回款缺分配不猜，合同明细金额不完整和缺毛利仍待核对',async t=>{
  const f=await setup(t),a=await f.create([product(100000,25000),service(10000,5000)]),b=await f.create([service(10000,5000,'实施')]),c=await f.create([product(10000,null)]);
  await f.pay(a,10000);await f.pay(b,10000);await f.pay(c,10000);await f.review();
- const p=f.personal();assert.equal(p.blocked,true);assert.equal(p.amount_pending,true);assert.match(p.issues.join(';'),/分配未填写/);assert.match(p.issues.join(';'),/服务分类待核对/);assert.match(p.issues.join(';'),/产品毛利率缺失/);assert.equal(p.components[1].base,0);
+ run(f.db,'UPDATE contract_items SET amount=amount+1 WHERE contract_id=?',b);
+ const p=f.personal();assert.equal(p.blocked,true);assert.equal(p.amount_pending,true);assert.match(p.issues.join(';'),/分配未填写/);assert.match(p.issues.join(';'),/合同明细分类或金额不完整/);assert.match(p.issues.join(';'),/产品毛利率缺失/);assert.equal(p.components[1].base,0);
  assert.equal((await f.request('/commissions/confirm',{actor:f.admin,method:'POST',body:p})).status,410);
 });
 

@@ -21,9 +21,13 @@ export function bandFor(bands, amount) {
   return bands.findLast(b => amount >= b.min);
 }
 
+// Service types retain their contract labels but share one commission category.
+export const SERVICE_ITEM_KINDS = Object.freeze(['实施','交付','定开','运维']);
+export const isServiceItem = item => SERVICE_ITEM_KINDS.includes(item.kind);
+
 export function contractSplit(contract, items) {
   const rows = items.filter(i => i.contract_id === contract.id && !i.retired_at);
-  if (!rows.length || rows.some(i => !['标品','实施','定开','交付','运维'].includes(i.kind)) || rows.reduce((s,i)=>s+i.amount,0)!==contract.amount)
+  if (!rows.length || rows.some(i => i.kind !== '标品' && !isServiceItem(i)) || rows.reduce((s,i)=>s+i.amount,0)!==contract.amount)
     return { valid:false, reason:'合同明细分类或金额不完整，不能确定产品与服务金额', items:rows };
   const product = rows.filter(i=>i.kind==='标品').reduce((s,i)=>s+i.amount,0);
   return {valid:true,product,service:contract.amount-product,items:rows};

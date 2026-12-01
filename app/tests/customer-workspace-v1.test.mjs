@@ -7,7 +7,7 @@ import {customers,customerDetail,formCustomers,customerBusinessTotals} from '../
 import {formContent} from '../public/views.js';
 import {customerEditPayload} from '../public/modules/customer-controller.js';
 
-const state=async(f,actor)=>(await f.request('/state',{actor})).body;
+const state=async(f,actor,month)=>(await f.request('/state'+(month?'?commissionPeriod='+month:''),{actor})).body;
 const preview=async(f,actor,id=1,ownerId=3)=>{
   const result=await f.request(`/customers/${id}/transfer-preview?owner_id=${ownerId}`,{actor});
   assert.equal(result.status,200,JSON.stringify(result.body));return result.body;
@@ -19,14 +19,17 @@ test('客户默认交接仅改后续维护负责人，保留既有商机、合�
   const opps=all(f.db,'SELECT id,owner_id FROM opportunities WHERE customer_id=1 ORDER BY id');
   const contracts=all(f.db,'SELECT id,owner_id FROM contracts WHERE customer_id=1 ORDER BY id');
   assert.ok(opps.length&&contracts.length,'fixture must include linked business');
-  const before=await state(f,sales),cash=before.commission.receipt_review.filter(r=>r.contract_id===contracts[0].id);
+  const receipt=one(f.db,"SELECT pay_date FROM payments WHERE contract_id=? AND status='已到账' AND pay_date IS NOT NULL ORDER BY pay_date,id LIMIT 1",contracts[0].id);
+  assert.ok(receipt,'fixture must include actual receipts');
+  const receiptMonth=receipt.pay_date.slice(0,7);
+  const before=await state(f,sales,receiptMonth),cash=before.commission.receipt_review.filter(r=>r.contract_id===contracts[0].id);
   assert.ok(cash.length,'fixture must include actual receipts');
   const result=await patch(f,admin,{owner_id:3,reason:'仅交接后续客户维护'});
   assert.equal(result.status,200,JSON.stringify(result.body));
   assert.equal(one(f.db,'SELECT owner_id FROM customers WHERE id=1').owner_id,3);
   assert.deepEqual(all(f.db,'SELECT id,owner_id FROM opportunities WHERE customer_id=1 ORDER BY id'),opps);
   assert.deepEqual(all(f.db,'SELECT id,owner_id FROM contracts WHERE customer_id=1 ORDER BY id'),contracts);
-  const after=await state(f,sales);
+  const after=await state(f,sales,receiptMonth);
   assert.deepEqual(after.commission.receipt_review.filter(r=>r.contract_id===contracts[0].id),cash);
   assert.equal(after.customers.find(c=>c.id===1).shared,true);
   assert.ok(after.contracts.some(c=>c.id===contracts[0].id));

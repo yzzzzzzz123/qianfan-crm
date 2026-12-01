@@ -53,7 +53,7 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
         };
         if(!receipt.allocation_valid){unresolvedLine(contract,'unknown',diagnostics.map(i=>i.message).join('；')||'本笔到账依据待补齐');productIncomplete=true;serviceIncomplete=true;continue;}
         append('product',receipt.product_gross_margin,items.filter(i=>i.kind==='标品'));
-        if(receipt.service_received>0&&!receipt.service_classification_confirmed){unresolvedLine(contract,'service','服务分类待核对，仅定开、运维属于开发运维');serviceIncomplete=true;}
+        if(receipt.service_received>0&&!receipt.service_classification_confirmed){unresolvedLine(contract,'service','服务分类待核对，请将明细归入实施、交付、定开或运维');serviceIncomplete=true;}
         else append('service',receipt.service_received,items.filter(isServiceItem));
       }
       if(contract.terminated_at)issue(contract,'contract_terminated','合同已终止，仍按保留的实际到账核对提成',{pending:false});
@@ -109,7 +109,7 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
       const part=lines.filter(l=>l.component===type),numbers=part.filter(l=>l.amount!==null),determinate=part.filter(l=>l.known&&l.amount!==null);
       const basisPending=type==='product'?productIncomplete:serviceIncomplete;
       const total=numbers.length?numbers.reduce((s,l)=>s+l.amount,0):part.length||basisPending?null:0;
-      return {type,label:type==='product'?'产品回款毛利':'开发运维回款',basis:type==='product'?'当月产品实际回款 × 合同有效产品毛利率，按毛利合计选档':policy.service_aggregation==='contract'?'每份合同的定开、运维实际回款选档':'当月定开、运维实际回款合计选档',base:type==='product'?productBase:serviceBase,rate:type==='product'?productBase===0&&basisPending?null:productRate:!serviceGroups.size&&!basisPending?0:serviceGroups.size===1?part.find(l=>l.kind)?.rate??null:null,total,estimated_total:total,calculated_total:determinate.length?determinate.reduce((s,l)=>s+l.amount,0):part.length||basisPending?null:0,amount_pending:basisPending||part.some(l=>l.amount===null),partial:basisPending||part.some(l=>l.amount===null||l.provisional),provisional:part.some(l=>l.provisional)};
+      return {type,label:type==='product'?'产品回款毛利':'开发运维回款',basis:type==='product'?'当月产品实际回款 × 合同有效产品毛利率，按毛利合计选档':policy.service_aggregation==='contract'?'每份合同的实施、交付、定开、运维实际回款选档':'当月实施、交付、定开、运维实际回款合计选档',base:type==='product'?productBase:serviceBase,rate:type==='product'?productBase===0&&basisPending?null:productRate:!serviceGroups.size&&!basisPending?0:serviceGroups.size===1?part.find(l=>l.kind)?.rate??null:null,total,estimated_total:total,calculated_total:determinate.length?determinate.reduce((s,l)=>s+l.amount,0):part.length||basisPending?null:0,amount_pending:basisPending||part.some(l=>l.amount===null),partial:basisPending||part.some(l=>l.amount===null||l.provisional),provisional:part.some(l=>l.provisional)};
     });
     const issues=[...new Set([...contractIssues.map(i=>`${i.contract_name}：${i.message}`),...notices.map(i=>i.message)])];
     const pendingContracts=new Set(contractIssues.filter(i=>i.pending).map(i=>i.contract_id));
