@@ -8,6 +8,44 @@ test('无凭据仍可保存详细地址，旧版本地址提交被拒绝',async 
 test('核对位置与详细地址绑定，地址变化后旧坐标不再用于地图',async t=>{const f=await setup(t),id=await f.create(),get=async()=>(await f.state()).customers.find(c=>c.id===id),c=await get();await f.post('/customers/'+id+'/map-location',{detailed_address:c.detailed_address,map_version:c.version,map_location:{source:'manual',address:c.detailed_address,longitude:114.0584,latitude:22.5438}});assert.equal((await get()).map_location.state,'confirmed');const before=one(f.db,'SELECT * FROM customer_locations WHERE customer_id=?',id);await f.post('/customers/'+id,{detailed_address:'深圳南山新办公地址'},f.sales,'PATCH');const after=await get();assert.equal(after.map_location.state,'needs_review');assert.equal(after.map_location.longitude,undefined);assert.equal(one(f.db,'SELECT matched_address FROM customer_locations WHERE customer_id=?',id).matched_address,before.matched_address);assert.equal((await f.req('/customers/'+id+'/map-location',{map_version:after.version,map_location:{source:'manual',address:after.detailed_address,longitude:null,latitude:0}})).status,400);});
 test('地点搜索只返回经过签名的候选，不能改名换地址、冒充高德或跨成员复用',async t=>{const f=await setup(t,true),id=await f.create();const r=await f.get('/sales-map/search?q=核验客户办公楼');assert.equal(r.status,200,JSON.stringify(r.body));const p=r.body.candidates[0],c=(await f.state()).customers.find(c=>c.id===id);assert.equal(p.longitude,114.0584);assert.ok(!JSON.stringify(r.body).includes(keys.AMAP_WEB_SERVICE_KEY));assert.equal((await f.req('/customers/'+id+'/map-location',{map_version:c.version,detailed_address:'篡改地址',map_location:{selection_token:p.selection_token}})).status,409);await f.post('/customers/'+id+'/map-location',{map_version:c.version,detailed_address:p.address,map_location:{selection_token:p.selection_token}});assert.equal(one(f.db,'SELECT source FROM customer_locations WHERE customer_id=?',id).source,'amap');const theirs=await f.create(3);assert.equal((await f.req('/customers/'+theirs+'/map-location',{map_version:(await f.state(f.other)).customers.find(c=>c.id===theirs).version,detailed_address:p.address,map_location:{selection_token:p.selection_token}},f.other)).status,409);assert.equal((await f.req('/customers/'+theirs+'/map-location',{map_version:1,detailed_address:p.address},f.sales)).status,403);});
 test('地图服务配置仅管理员可维护，凭据不进入状态或审计，留空保留已存密钥',async t=>{const folder=fs.mkdtempSync(path.join(os.tmpdir(),'qf-map-config-'));t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));const configFile=path.join(folder,'private','map.json'),f=await fixture(t,{salesMapOptions:{env:{},configFile}}),admin=await f.login(1),sales=await f.login(2);const body={enabled:true,js_key:keys.AMAP_JS_KEY,security_code:keys.AMAP_SECURITY_JS_CODE,web_key:keys.AMAP_WEB_SERVICE_KEY};assert.equal((await f.request('/sales-map/config',{actor:sales,method:'POST',body})).status,403);assert.equal((await f.request('/sales-map/config',{actor:admin,method:'POST',body})).status,200);if(process.platform!=='win32')assert.equal(fs.statSync(configFile).mode&0o777,0o600);await f.request('/sales-map/config',{actor:admin,method:'POST',body:{enabled:true,js_key:'',security_code:'',web_key:''}});const state=(await f.request('/state',{actor:sales})).body;assert.equal(state.map_service.configured,true);assert.ok(!JSON.stringify(state).includes(keys.AMAP_SECURITY_JS_CODE));assert.ok(!JSON.stringify(all(f.db,'SELECT * FROM audit')).includes(keys.AMAP_WEB_SERVICE_KEY));assert.ok(createMapProvider({configFile,env:{}}).describe().configured);assert.equal((await f.request('/sales-map/config',{actor:sales})).status,403);});
-test('协作PM与未登录请求不能读取地图，主页面CSP不为地图放开脚本执行',async t=>{const f=await setup(t),pmId=Number(run(f.db,"INSERT INTO users(name,username,role,created_at) VALUES('地图PM','map_pm','pm',?)",now()).lastInsertRowid),pm=await f.login(pmId);assert.equal((await f.get('/sales-map',pm)).status,403);assert.equal((await f.request('/sales-map')).status,401);const shell=await fetch(f.base),frame=await fetch(f.base+'/sales-map-frame.html');assert.ok(!shell.headers.get('content-security-policy').includes('unsafe-eval'));assert.equal(shell.headers.get('x-frame-options'),'DENY');assert.equal(frame.headers.get('x-frame-options'),'SAMEORIGIN');assert.ok(frame.headers.get('content-security-policy').includes("frame-ancestors 'self'"));});
+test('协作PM与未登录请求不能读取地图，主页面CSP不为地图放开脚本执行',async t=>{const f=await setup(t),pmId=Number(run(f.db,"INSERT INTO users(name,username,role,created_at) VALUES('地图PM','map_pm','pm',?)",now()).lastInsertRowid),pm=await f.login(pmId);assert.equal((await f.get('/sales-map',pm)).status,403);assert.equal((await f.request('/sales-map')).status,401);const shell=await fetch(f.base),frame=await fetch(f.base+'/sales-map-frame.html');assert.equal(shell.headers.get('referrer-policy'),'same-origin');assert.equal(frame.headers.get('referrer-policy'),'strict-origin-when-cross-origin');assert.ok(!shell.headers.get('content-security-policy').includes('unsafe-eval'));assert.equal(shell.headers.get('x-frame-options'),'DENY');assert.equal(frame.headers.get('x-frame-options'),'SAMEORIGIN');assert.ok(frame.headers.get('content-security-policy').includes("frame-ancestors 'self'"));});
 test('距离口径、附近筛选和待补地址不混用粗略点位，导航使用坐标而不是猜地址',()=>{const center={longitude:114,latitude:22.5,source:'gps'},clients=[{id:1,name:'近处客户',location:{state:'confirmed',longitude:114.001,latitude:22.5}},{id:2,name:'远处客户',location:{state:'confirmed',longitude:115,latitude:22.5}},{id:3,name:'旧地址待核对',location:{state:'needs_review',longitude:114,latitude:22.5}}];assert.ok(distanceMeters(center,clients[0].location)<150);assert.deepEqual(selectMapCustomers(clients,{mapMode:'nearby',mapRadius:1,mapCenter:center},'2026-11-25').map(c=>c.id),[1]);assert.deepEqual(selectMapCustomers(clients,{mapMode:'pending'},'2026-11-25').map(c=>c.id),[3]);assert.equal(navigationUrl(clients[2],center),'');const u=new URL(navigationUrl(clients[0],center));assert.equal(u.hostname,'uri.amap.com');assert.equal(u.searchParams.get('callnative'),'1');assert.match(u.searchParams.get('from'),/我的位置/);});
 test('地图代理仅转发固定高德域名，覆盖客户端密钥并隐藏安全密钥',async t=>{let target;const f=await fixture(t,{salesMapOptions:{env:keys,fetch:async url=>{target=new URL(url);return new Response('jsonp_test({"status":"1","extra":"'+keys.AMAP_SECURITY_JS_CODE+'"})',{status:200})}}}),sales=await f.login(2);const result=await fetch(f.base+'/api/sales-map/_AMapService/v3/ip?key=client_fake&jscode=client_fake&callback=jsonp_test',{headers:{Cookie:sales.cookie}});assert.equal(result.status,200);assert.equal(target.hostname,'restapi.amap.com');assert.equal(target.searchParams.get('key'),keys.AMAP_JS_KEY);assert.equal(target.searchParams.get('jscode'),keys.AMAP_SECURITY_JS_CODE);assert.ok(result.headers.get('content-type').startsWith('application/javascript'));assert.ok(!(await result.text()).includes(keys.AMAP_SECURITY_JS_CODE));assert.equal((await f.request('/sales-map/_AMapService/v3/ip?callback=bad%28%29',{actor:sales})).status,400);});
+
+test('地图初始化和底图使用固定上游，保留登录及图块校验',async t=>{
+  const calls=[];
+  const png=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+  const f=await fixture(t,{salesMapOptions:{
+    env:{...keys,PUBLIC_ORIGIN:'https://crm.example.test',PUBLIC_BASE_PATH:'/qf-crm/'},
+    fetch:async(input,options)=>{
+      const url=new URL(input);
+      calls.push({url,options});
+      if(url.pathname==='/web/init')return Response.json({status:'1',echo:keys.AMAP_SECURITY_JS_CODE});
+      if(url.searchParams.get('x')==='8')return new Response('invalid tile',{headers:{'Content-Type':'image/png'}});
+      return new Response(png,{headers:{'Content-Type':'image/png'}});
+    }
+  }});
+  const sales=await f.login(2),prefix=f.base+'/api/sales-map/_AMapService/';
+  const proxy=suffix=>fetch(prefix+suffix,{headers:{Cookie:sales.cookie}});
+  assert.equal((await fetch(prefix+'web/init')).status,401);
+  assert.equal((await fetch(prefix+'tiles/road?x=7&y=5&z=4')).status,401);
+  for(const suffix of ['web/init?key=alternate','tiles/another?x=7&y=5&z=4','tiles/road?x=7&x=8&y=5&z=4','tiles/road?x=16&y=5&z=4','tiles/road?x=7&y=5&z=4&url=alternate']){
+    assert.equal((await proxy(suffix)).status,400,suffix);
+  }
+  assert.equal(calls.length,0);
+  const boot=await proxy('web/init');
+  assert.equal(boot.status,200);
+  assert.deepEqual(await boot.json(),{status:'1',echo:'[redacted]'});
+  assert.equal(calls[0].url.origin,'https://jsapi.amap.com');
+  assert.deepEqual([...calls[0].url.searchParams],[['key',keys.AMAP_JS_KEY]]);
+  assert.equal(calls[0].options.headers.Referer,'https://crm.example.test/qf-crm/sales-map-frame.html');
+  const tile=await proxy('tiles/road?x=7&y=5&z=4');
+  assert.equal(tile.status,200);
+  assert.equal(tile.headers.get('content-type'),'image/png');
+  assert.deepEqual(Buffer.from(await tile.arrayBuffer()),png);
+  assert.equal(calls[1].url.origin,'https://webrd02.is.autonavi.com');
+  assert.equal(calls[1].url.pathname,'/appmaptile');
+  assert.deepEqual(Object.fromEntries(calls[1].url.searchParams),{lang:'zh_cn',size:'1',scale:'1',style:'8',x:'7',y:'5',z:'4'});
+  assert.equal(calls[1].options.redirect,'error');
+  assert.equal((await proxy('tiles/road?x=8&y=5&z=4')).status,502);
+});

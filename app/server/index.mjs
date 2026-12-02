@@ -107,7 +107,12 @@ export function createApp({
         throw new AppError("请求方法不支持", 405);
       let relative;
       try {relative=decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname);}catch{throw new AppError('网址编码无效',400);}
-      if(relative==='/sales-map-frame.html'){headers['X-Frame-Options']='SAMEORIGIN';headers['Content-Security-Policy']="default-src 'self'; script-src 'self' https://webapi.amap.com https://*.amap.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.amap.com https://*.autonavi.com; connect-src 'self' https://*.amap.com https://*.autonavi.com; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";}
+      if(relative==='/sales-map-frame.html'){
+        headers['X-Frame-Options']='SAMEORIGIN';
+        // AMap validates the site origin when loading the SDK and its plugins.
+        headers['Referrer-Policy']='strict-origin-when-cross-origin';
+        headers['Content-Security-Policy']="default-src 'self'; script-src 'self' https://webapi.amap.com https://*.amap.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.amap.com https://*.autonavi.com; connect-src 'self' https://*.amap.com https://*.autonavi.com; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";
+      }
       const full = path.resolve(root, "public", "." + relative);
       if (!full.startsWith(path.join(root, "public") + path.sep))
         throw new AppError("无权访问", 403);
