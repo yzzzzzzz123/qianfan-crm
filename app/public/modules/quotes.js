@@ -14,7 +14,7 @@ function suggestedItem(opportunity) {
 }
 
 export function quoteItemRow(index,initial={}) {
-  return `<div class="quote-item-row" data-item="${index}">
+  return `<div class="quote-item-row" data-item="${index}" data-product-id="${esc(initial.product_id||'')}">
     <label class="field">产品或服务<input data-field="name" required value="${esc(initial.name||'')}"></label>
     <label class="field">类型<select data-field="kind" required><option value="">请选择</option>${itemKinds.map(k=>`<option ${k===initial.kind?'selected':''}>${k}</option>`).join('')}</select></label>
     <label class="field">数量<input type="number" data-field="quantity" required min="0.01" step="0.01" value="${esc(initial.quantity??1)}"></label>
@@ -28,7 +28,7 @@ export function formQuotes(S,id,options) {
   const o=S.opportunities.find(row=>row.id===Number(id));
   return formShell('登记报价','',
     select('opportunity_id','关联商机',[['','请选择商机'],...options.oppOptions],id||'','required')+
-    `<div class="wide items-editor"><div class="section-head"><h3>报价明细</h3><button type="button" class="btn ghost" data-action="add-quote-item">${icon('plus')}添加明细</button></div><div id="quote-items">${quoteItemRow(0,suggestedItem(o))}</div></div>
+    `<div class="wide items-editor"><div class="section-head"><h3>报价明细</h3><button type="button" class="btn ghost" data-action="add-quote-item">${icon('plus')}添加明细</button></div><div id="quote-items">${o?.product_ids?.length?o.product_ids.map((id,index)=>{const p=S.catalog_products?.find(p=>p.id===id);return quoteItemRow(index,p?{product_id:p.id,name:p.name,kind:p.kind,list_price:o.product_ids.length===1?(o.amount/100):''}:{});}).join(''):quoteItemRow(0,suggestedItem(o))}</div></div>
     <label class="field wide">报价附件（选填）<input type="file" name="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp"><small class="muted">支持 PDF、Word（.docx）、Excel（.xlsx）和图片，最多 10 MB。</small></label>`+
     textarea('note','备注'),'quote',id,'保存报价',{footerSummary:'<output class="quote-footer-total">折后合计 <b id="quote-total">0.00</b> 元</output>'});
 }

@@ -35,12 +35,20 @@ export function salesCommissionPreviews(db,rules,actor,month,performanceFor,mana
         if(base===null||base<=0)return;
         for(const item of allocate(base,rows))bases.push({...item,item_id:item.id,base:item.base,component,owner_id:r.sales_id,contract_name:r.contract_name});
       };
+      if(r.catalog_lines){
+        for(const i of r.catalog_lines){
+          if(!management&&i.commission_mode==='fixed')continue;
+          const base=management||i.kind==='标品'?i.gross_margin:i.received;
+          if(base>0)bases.push({...i,item_id:i.item_id,payment_id:r.payment_id,base,component:i.kind==='标品'?'product':'service',owner_id:r.sales_id,contract_name:r.contract_name});
+        }
+        continue;
+      }
       append('product',r.product_gross_margin,r.items.filter(i=>i.kind==='标品'));
       if(r.service_classification_confirmed)append('service',management?r.service_gross_margin:r.service_received,r.items.filter(isServiceItem));
     }
     // Aggregate a component/item before subtracting previous confirmations once.
     const groups=new Map();
-    for(const row of bases){const key=`${row.component}:${row.item_id}:${row.contract_id}`;const prior=groups.get(key);if(prior)prior.base+=row.base;else groups.set(key,{...row});}
+    for(const row of bases){const key=`${row.component}:${row.item_id}:${row.contract_id}:${row.payment_id||''}`;const prior=groups.get(key);if(prior)prior.base+=row.base;else groups.set(key,{...row});}
     const productBase=sum(bases.filter(l=>l.component==='product'),'base'),serviceBase=sum(bases.filter(l=>l.component==='service'),'base');
     if(!management&&serviceBase>0&&(!policy.service_scope_confirmed||policy.service_aggregation!=='month'))issues.push('开发运维须确认按当月实际服务回款合计选档，当前规则范围尚未对齐');
     if(!management&&!fixedGrade&&cash>0){
@@ -66,7 +74,7 @@ export function salesCommissionPreviews(db,rules,actor,month,performanceFor,mana
         cumulative+=row.base;const entitlement=rate===null?0:roundRate(cumulative,rate)-allocated;allocated+=entitlement;
         const prior=sum(lockedLines.filter(l=>l.sales_id===user.id&&l.kind===kind&&l.period===month&&l.component===component&&l.item_id===row.item_id),'amount');
         if(row.item_id==null)issues.push(`${row.contract_name}：缺少可锁定的合同明细`);
-        lines.push({item_id:row.item_id,contract_id:row.contract_id,contract_name:row.contract_name,owner_id:row.owner_id,kind:row.kind,product:row.name,component,base:row.base,rebate_rate:row.rate??0,rate,entitlement,amount:entitlement-prior,
+        lines.push({item_id:row.item_id,...(row.payment_id?{payment_id:row.payment_id}:{}),contract_id:row.contract_id,contract_name:row.contract_name,owner_id:row.owner_id,kind:row.kind,product:row.name,component,base:row.base,rebate_rate:row.rate??0,rate,entitlement,amount:entitlement-prior,
           basis:component==='product'||management?'receipt_gross_margin':'service_receipts'});
       }
     }

@@ -12,7 +12,7 @@ import {createHash,randomUUID} from 'node:crypto';
 //   --deployment local --apply --expect customers=N,opportunities=N,contracts=N,payments=N
 const appRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const projectRoot=path.dirname(appRoot);
-const removeTables=['payment_refunds','receipt_verifications','business_tasks','win_report_deliveries','win_report_events','commission_lines','commission_batches','record_recycle_bin','payment_plan_links','contract_exit_requests','contract_attachment_analyses','payments','contract_expenses','contract_items','contracts','activity_events','activities','quotes','stage_history','opportunities'];
+const removeTables=['refund_item_allocations','payment_item_allocations','product_rule_changes','payment_refunds','receipt_verifications','business_tasks','win_report_deliveries','win_report_events','commission_lines','commission_batches','record_recycle_bin','payment_plan_links','contract_exit_requests','contract_attachment_analyses','payments','contract_expenses','contract_items','contracts','activity_events','activities','quotes','stage_history','opportunities'];
 const entities={opportunity:'opportunities',activity:'activities',quote:'quotes',contract:'contracts',contract_archive:'contracts',contract_item:'contract_items',payment:'payments',payment_receive:'payments',payment_allocation:'payments',payment_checkpoint:'payments',attachment:'attachments',contract_attachment:'attachments',commission:'commission_batches',commission_confirm:'commission_batches',commission_pay:'commission_batches'};
 const attachmentEntities=new Set(['opportunity','activity','quote','contract','contract_item','payment','commission']);
 const resetMark='[本地销售数据已清理]';
@@ -67,12 +67,13 @@ function referencesDeleted(value,ids){
 function plan(db){
  integrity(db);
  if(rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='commission_month_closures'").length)check(Number(scalar(db,'SELECT COUNT(*) FROM commission_month_closures'))===0,'存在已封账提成，须保留月度封账与原业务依据，停止销售数据清理');
+ if(rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='product_rule_changes'").length)check(Number(scalar(db,'SELECT COUNT(*) FROM product_rule_changes'))===0,'已有产品规则确认历史，须保留归类与计提依据，停止销售数据清理');
  const tables=allTables(db),set=new Set(tables);
  for(const name of [...removeTables,'customers','contacts','customer_collaborators','customer_profiles','users','sessions','settings','audit','source_records','mutations','ai_import_batches','ai_uploads','minutes_records','minutes_artifacts','workspace_revision'])check(set.has(name),'缺少预期业务表：'+name);
  // A future dependency must be reviewed rather than silently cascaded away.
  for(const name of tables)for(const fk of rows(db,'PRAGMA foreign_key_list('+q(name)+')'))if(removeTables.includes(fk.table))check(removeTables.includes(name)||name==='minutes_records'&&fk.from==='opportunity_id','发现未纳入范围的业务外键：'+name+'.'+fk.from);
- for(const name of removeTables.filter(name=>name!=='receipt_verifications'))check(/AUTOINCREMENT/i.test(schema(db).find(row=>row.type==='table'&&row.name===name)?.sql||''),'业务ID必须有AUTOINCREMENT防复用：'+name);
- const ids=Object.fromEntries(removeTables.map(name=>[name,new Set(rows(db,'SELECT '+(name==='receipt_verifications'?'receipt_id':'id')+' AS id FROM '+q(name)).map(r=>r.id))]));
+ for(const name of removeTables.filter(name=>!['receipt_verifications','payment_item_allocations','refund_item_allocations'].includes(name)))check(/AUTOINCREMENT/i.test(schema(db).find(row=>row.type==='table'&&row.name===name)?.sql||''),'业务ID必须有AUTOINCREMENT防复用：'+name);
+ const ids=Object.fromEntries(removeTables.map(name=>[name,new Set(rows(db,'SELECT '+(name==='receipt_verifications'?'receipt_id':name==='payment_item_allocations'?"receipt_id || ':' || item_id":name==='refund_item_allocations'?"refund_id || ':' || item_id":'id')+' AS id FROM '+q(name)).map(r=>r.id))]));
  ids.attachments=new Set(rows(db,'SELECT id,entity FROM attachments').filter(row=>attachmentEntities.has(row.entity)).map(row=>row.id));
  const sources=rows(db,'SELECT * FROM source_records').filter(row=>inSet(ids,entities[row.entity],row.entity_id)||referencesDeleted(parsed(row.payload,'来源证据'),ids)).map(row=>row.id);
  const batches=rows(db,'SELECT * FROM ai_import_batches').filter(row=>!row.summary.startsWith(resetMark)&&(referencesDeleted(parsed(row.operations,'AI操作'),ids)||referencesDeleted(parsed(row.result,'AI回执'),ids)||referencesDeleted(parsed(row.source_context,'AI上下文'),ids))).map(row=>row.id);

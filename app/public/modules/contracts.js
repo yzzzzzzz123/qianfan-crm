@@ -5,13 +5,13 @@ import {canDeleteContract} from './contract-fields.js';
 import {contractList,contractFacts,formWorkflow,contractAnalysisPanel,paymentDetails,contractWorkspace,renewalTags,paymentTypes} from './contract-workflow.js';
 import {esc,icon,money,plainMoney,dateLabel,userName,salesName,customerName,badge,actionButton as button,sectionHead,empty,select,input,textarea,formShell} from '../ui.js';
 import {sum,filtered,metrics,filters} from './shared.js';
-const contractItemKinds=['标品','交付','定开','运维'];
+const contractItemKinds=['标品','实施','交付','定开','运维'];
 const collectionStatus=c=>c.collection_status||(c.collected<=0?'未回款':c.outstanding>0?'部分回款':'已结清');
 const collectBadge=c=>badge(collectionStatus(c),['已结清','完全回款'].includes(collectionStatus(c))?'success':collectionStatus(c)==='部分回款'?'warning':'neutral');
 export function contracts(S,P) { return contractList(S,P); }
 export function contractDetail(S,id,options={}) {const c=S.contracts.find(c=>c.id===Number(id));return c?contractWorkspace(S,c,options):empty('合同不存在');}
 export function contractItemRow(S,index,initial={}) {
-  return `<div class="item-row" data-item="${index}">
+  return `<div class="item-row" data-item="${index}" data-product-id="${esc(initial.product_id||'')}">
     <div class="contract-line-fields">
       <label class="field">内容<input data-field="name" required value="${esc(initial.name||'')}"></label>
       <label class="field">类型<select data-field="kind" required><option value="">请选择</option>${contractItemKinds.map(k=>`<option ${k===initial.kind?'selected':''}>${k}</option>`).join('')}</select></label>
@@ -30,9 +30,14 @@ function conversionItems(S,o) {
     quoted.every(row=>typeof row?.name==='string'&&row.name.trim()&&contractItemKinds.includes(row.kind)&&Number.isSafeInteger(row.amount)&&row.amount>0)){
     const total=quoted.reduce((sum,row)=>sum+row.amount,0);
     const productTotal=quoted.reduce((sum,row)=>sum+(row.kind==='标品'?row.amount:0),0);
-    if(total===quote.amount&&(amount==null||total===amount)&&(product==null||productTotal===product)){
-      return {rows:quoted.map(row=>({name:row.name,kind:row.kind,amount:row.amount/100})),hint:'已带出当前报价明细，请按实际签署内容核对。'};
+    if(total===quote.amount&&(quoted.every(row=>row.product_id)||(amount==null||total===amount)&&(product==null||productTotal===product))){
+      return {rows:quoted.map(row=>({name:row.name,kind:row.kind,amount:row.amount/100,product_id:row.product_id})),hint:'已带出当前报价明细，请按实际签署内容核对。'};
     }
+  }
+  const selected=(o.product_ids||[]).map(id=>S.catalog_products?.find(p=>p.id===id)).filter(Boolean);
+  if(selected.length){
+    const productRows=selected.filter(p=>p.kind==='标品'),serviceRows=selected.filter(p=>p.kind!=='标品');
+    return {rows:selected.map(p=>({product_id:p.id,name:selected.length===1?(o.name||p.name):p.name,kind:p.kind,amount:Number.isSafeInteger(amount)&&amount>0?(selected.length===1?amount/100:Number.isSafeInteger(product)&&product>=0&&product<=amount?(p.kind==='标品'&&productRows.length===1?product/100:p.kind!=='标品'&&serviceRows.length===1?(amount-product)/100:''):''):''})),hint:'已带出商机确认的产品归属；各项金额请按实际签署内容核对。'};
   }
   const name=o.name||'';
   if(!Number.isSafeInteger(amount)||amount<=0)return {rows:[{name}],hint:''};

@@ -4,6 +4,7 @@ const routes = {
   source_split: ['contract', 'sales', 'contract-items'],
   margin_missing: ['contract', 'sales', 'contract-items'],
   receipt_source_claim: ['receipt', 'sales', 'payment-allocation'],
+  receipt_item_allocation_missing: ['receipt', 'sales', 'payment-allocation'],
   receipt_split_missing: ['receipt', 'sales', 'payment-allocation'],
   receipt_split_exceeded: ['receipt', 'sales', 'payment-allocation'],
   receipt_date_missing: ['receipt', 'sales', 'payment-allocation'],

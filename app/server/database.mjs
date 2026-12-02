@@ -1,3 +1,4 @@
+import {migrateProductCatalog} from './product-catalog-schema.mjs';
 import {migrateSalesMap} from './sales-map-schema.mjs';
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
@@ -137,6 +138,7 @@ export function openDatabase(filename) {
   migrateBusinessClosure(db);
   migrateCommissionMonths(db);
   migrateSalesMap(db);
+  migrateProductCatalog(db);
   return db;
   } catch(error) {db.close();throw error;}
 }

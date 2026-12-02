@@ -31,8 +31,10 @@ export function installProfitEditors(){
  function sync(row,source){
   const box=row.querySelector('[data-profit-editor]');if(!box)return;
   const amountEl=field(row,'amount'),rawAmount=amountEl?.value??row.dataset.profitAmount,amount=rawAmount==null||rawAmount===''?null:Number(rawAmount),amountCents=Number.isFinite(amount)&&amount>0?toCents(amount):null;
-  const kindEl=field(row,'kind'),kind=kindEl?.value||row.dataset.profitKind||'',delivery=deliveryKinds.has(kind),base=field(row,'margin_before_expense'),expense=field(row,'business_expense'),rate=box.querySelector('[data-profit-rate]');
+  const kindEl=field(row,'kind'),kind=kindEl?.value||row.dataset.profitKind||'',delivery=deliveryKinds.has(kind)||row.dataset.catalogFixedMargin==='true',base=field(row,'margin_before_expense'),expense=field(row,'business_expense'),rate=box.querySelector('[data-profit-rate]');
   if(!base)return;
+  const fixedMargin=row.dataset.catalogFixedMargin==='true';
+  if(fixedMargin){box.dataset.profitBasis='auto';box.dataset.profitExpanded='false';rate.value='100';base.value=amountCents==null?'':String(amountCents/100);}
   const setFromRate=()=>{base.value=rate.value===''||amountCents==null?'':String(Math.round(amountCents*Number(rate.value)/100)/100);};
   const setRate=()=>{rate.value=base.value===''||amountCents==null?'':String(Math.round(toCents(base.value)/amountCents*10000)/100);};
   if(!box.dataset.initialized){
@@ -48,6 +50,7 @@ export function installProfitEditors(){
   else if(source===rate){setFromRate();}
   else if(source===base){setRate();}
   else if(source===amountEl){if(box.dataset.profitInputMode==='rate')setFromRate();else setRate();}
+  if(fixedMargin){rate.value='100';base.value=amountCents==null?'':String(amountCents/100);box.dataset.profitExpanded='false';}
   box.dataset.initialized='true';box.dataset.profitKind=kind;
   const entry=box.querySelector('[data-profit-entry]'),showEntry=!!kind&&(!delivery||box.dataset.profitExpanded==='true'),mode=box.dataset.profitInputMode||'rate';
   box.querySelector('[data-profit-basis-summary]').hidden=!delivery;entry.hidden=!showEntry;
@@ -58,6 +61,7 @@ export function installProfitEditors(){
   box.querySelector('[data-profit-default]').hidden=!delivery;
   const baseCents=base.value===''?null:toCents(base.value),expenseCents=expense?.value===''?0:toCents(expense?.value||0),value=baseCents==null||amountCents==null?null:baseCents-expenseCents;
   setText(box.querySelector('[data-profit-base-summary]'),baseCents==null?'待填写':`${plainMoney(baseCents)}${amountCents==null?'':' · '+percent(baseCents/amountCents*100)}`);
+  for(const control of box.querySelectorAll('[data-profit-adjust],[data-profit-mode-choice],[data-profit-default]'))control.hidden=fixedMargin;
   setText(box.querySelector('[data-profit-adjust]'),baseCents==null?'填写毛利':'调整毛利');
   setText(box.querySelector('[data-profit-net]'),value==null?'待填写':plainMoney(value));
   setText(box.querySelector('[data-profit-net-rate]'),value==null?'':`毛利率 ${percent(value/amountCents*100)}`);

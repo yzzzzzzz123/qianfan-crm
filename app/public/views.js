@@ -1,3 +1,4 @@
+import {productPage,businessLineSummary} from './modules/product-catalog.js';
 import {salesMapPage} from './modules/sales-map.js';
 import {mapAddressForm,mapConfigForm,mapFollowupChoice} from './modules/sales-map-address.js';
 import {monthCloseForm} from './modules/commission-month-closures.js';
@@ -46,13 +47,13 @@ export const pages = {
   opportunities: ['商机推进',''], activities: ['跟进记录',''], minutes:['钉钉听记',''], contracts: ['合同订单',''],
   analytics: ['经营分析',''], funnel: ['漏斗转化',''], assets: ['客户资产',''],
   collections: ['回款管理',''], performance: ['绩效评定',''], commissions: ['提成结算',''],
-  personal: ['个人作战看板',''], team: ['团队管理',''], audit: ['操作记录',''],
+  products: ['产品目录',''], personal: ['个人作战看板',''], team: ['团队管理',''], audit: ['操作记录',''],
 };
 
 export function shell(S, page) {
   const admin = S.actor.role === "admin";
   const nav = (id, ico, label, count = "") => {
-    if(S.actor.role==='pm'&&['team','analytics','minutes','sales-map'].includes(id))return '';
+    if(S.actor.role==='pm'&&['team','analytics','minutes','sales-map','products'].includes(id))return '';
     const link=`<a href="#${id}" class="nav-item ${page === id ? "active" : ""}" ${page === id ? 'aria-current="page"' : ""}>${icon(ico)}<span>${id==='team'?'团队管理':label}</span>${count !== "" ? `<span class="nav-count">${count}</span>` : ""}</a>`;
     if(id==='team')return (admin?link:'')+nav('performance','team','绩效评定')+nav('commissions','wallet','提成结算')+(admin?nav('funnel','chart','漏斗转化')+nav('assets','customers','客户资产'):'')+(admin||S.actor.role==='sales'?nav('personal','dashboard','个人作战看板'):'');
     return link;
@@ -60,7 +61,7 @@ export function shell(S, page) {
   const riskCount = S.opportunities.filter(
     (o) => o.risk.level !== "normal",
   ).length;
-  return `<aside class="sidebar" id="sidebar"><a href="#workbench" class="brand" aria-label="千帆创科 CRM 首页"><span class="brand-crop"><img src="./assets/brand.png" alt="千帆创科"></span><span class="brand-divider"></span><b>CRM</b></a><nav aria-label="主导航"><p class="nav-label">业务工作</p>${nav("intake", "note", "AI接收")}${nav("workbench", "dashboard", "工作台")}${nav("customers", "customers", "客户档案")}${nav("sales-map","map","销售地图")}${nav("opportunities", "opportunities", "商机推进", riskCount || "")}${nav("activities", "activities", "跟进记录")}${nav("minutes", "activities", "钉钉听记")}${nav("contracts", "contracts", "合同订单")}${nav("collections","wallet","回款管理")}<p class="nav-label">${admin ? "团队管理" : "个人成长"}</p>${admin ? nav("analytics", "chart", "经营分析") : ""}${nav("team", "team", admin ? "团队与绩效" : "过程绩效")}${admin ? `<p class="nav-label">系统管理</p>${nav("audit", "audit", "操作记录")}` : ""}</nav><div class="sidebar-bottom"><div class="local-status"><span class="status-dot ${S.demo ? "orange" : "green"}"></span>${S.demo ? "本地演示工作区" : "当前工作区"}</div><span class="version">千帆 CRM <b>2.1</b></span></div></aside><div class="app-body"><header class="topbar"><button class="icon-btn mobile-menu" data-action="menu" aria-label="打开导航">${icon("menu")}</button><div class="breadcrumb">千帆 CRM ${icon("chevron")} <span>${pages[page]?.[0] || "工作台"}</span></div><div class="global-search">${icon("search")}<input id="global-search" placeholder="搜索客户、商机、合同" aria-label="全局搜索" autocomplete="off"><kbd>/</kbd><div id="search-results" hidden></div></div><span class="env-tag">${S.demo ? "演示环境" : "正式工作区"}</span><button class="user-menu" data-action="account" aria-label="当前账号与退出">${avatar(S.actor.name, true)}<span>${esc(S.actor.name)}<small>${admin ? "管理者" : S.actor.role==="pm"?"协作PM":"销售"}</small></span>${icon("down")}</button></header><main id="content" tabindex="-1"></main><footer class="page-footer"><span>千帆 CRM</span><span>${S.demo ? "当前为本地演示，外部集成尚未接入" : "独立部署版"}<span class="footer-dot">·</span>数据持久保存</span></footer></div>`;
+  return `<aside class="sidebar" id="sidebar"><a href="#workbench" class="brand" aria-label="千帆创科 CRM 首页"><span class="brand-crop"><img src="./assets/brand.png" alt="千帆创科"></span><span class="brand-divider"></span><b>CRM</b></a><nav aria-label="主导航"><p class="nav-label">业务工作</p>${nav("intake", "note", "AI接收")}${nav("workbench", "dashboard", "工作台")}${nav("customers", "customers", "客户档案")}${nav("sales-map","map","销售地图")}${nav("opportunities", "opportunities", "商机推进", riskCount || "")}${nav("activities", "activities", "跟进记录")}${nav("minutes", "activities", "钉钉听记")}${nav("contracts", "contracts", "合同订单")}${nav("collections","wallet","回款管理")}${nav("products","contracts","产品目录")}<p class="nav-label">${admin ? "团队管理" : "个人成长"}</p>${admin ? nav("analytics", "chart", "经营分析") : ""}${nav("team", "team", admin ? "团队与绩效" : "过程绩效")}${admin ? `<p class="nav-label">系统管理</p>${nav("audit", "audit", "操作记录")}` : ""}</nav><div class="sidebar-bottom"><div class="local-status"><span class="status-dot ${S.demo ? "orange" : "green"}"></span>${S.demo ? "本地演示工作区" : "当前工作区"}</div><span class="version">千帆 CRM <b>2.1</b></span></div></aside><div class="app-body"><header class="topbar"><button class="icon-btn mobile-menu" data-action="menu" aria-label="打开导航">${icon("menu")}</button><div class="breadcrumb">千帆 CRM ${icon("chevron")} <span>${pages[page]?.[0] || "工作台"}</span></div><div class="global-search">${icon("search")}<input id="global-search" placeholder="搜索客户、商机、合同" aria-label="全局搜索" autocomplete="off"><kbd>/</kbd><div id="search-results" hidden></div></div><span class="env-tag">${S.demo ? "演示环境" : "正式工作区"}</span><button class="user-menu" data-action="account" aria-label="当前账号与退出">${avatar(S.actor.name, true)}<span>${esc(S.actor.name)}<small>${admin ? "管理者" : S.actor.role==="pm"?"协作PM":"销售"}</small></span>${icon("down")}</button></header><main id="content" tabindex="-1"></main><footer class="page-footer"><span>千帆 CRM</span><span>${S.demo ? "当前为本地演示，外部集成尚未接入" : "独立部署版"}<span class="footer-dot">·</span>数据持久保存</span></footer></div>`;
 }
 
 export function pageHeader(S, P) {
@@ -97,9 +98,10 @@ export function renderPage(S, P) {
   const adminOnly = ["audit", "analytics", "funnel", "assets", "team"];
   if (S.actor.role !== "admin" && adminOnly.includes(P.view))
     return empty("当前账号无权访问", "请使用左侧导航进入可访问的页面。");
-  if(S.actor.role==='pm'&&['performance','commissions','sales-map'].includes(P.view))return empty('当前账号无权访问','协作PM仅可访问关联交付与回款资料。');
+  if(S.actor.role==='pm'&&['performance','commissions','sales-map','products'].includes(P.view))return empty('当前账号无权访问','协作PM仅可访问关联交付与回款资料。');
   const render =
     {
+      products:productPage,
       workbench,
       intake,
       customers,
@@ -113,7 +115,7 @@ export function renderPage(S, P) {
       team: (state, params) => `<link rel="stylesheet" href="./modules/management.css">${teamManagement(state, params)}`,
       audit: auditView,
     }[P.view] || workbench;
-  return pageHeader(S, P) + render(S, P) + (['workbench','analytics'].includes(P.view)?businessTaskPanel(S):'');
+  return pageHeader(S, P) + render(S, P) + (['analytics','team','personal'].includes(P.view)?businessLineSummary(S,P):'') + (['workbench','analytics'].includes(P.view)?businessTaskPanel(S):'');
 }
 
 export function formContent(S, type, id, quarter) {

@@ -1,3 +1,4 @@
+import {catalogOpportunityFields} from './product-catalog.js';
 import {opportunityClosure} from './business-closure.js';
 import {monthlyBoard} from './monthly-board.js';
 import {winReportPanel} from './win-reports.js';
@@ -185,7 +186,7 @@ export function formOpportunities(S,type,id,options={}) {
   if(editing&&(!o||!canEdit(S,o)))return empty(o?'当前账号无权维护此商机':'商机不存在');
   if(!editing&&!customerOptions.length)return empty('请先新建客户','',button('新建客户','new-customer','','primary','plus'));
   const fields=(editing?`<div class="wide opportunity-form-context"><b>${esc(customerLabel(S,o))}</b><span>销售：${esc(salesName(S,o))} · 当前${esc(o.stage)}</span></div>`:select('customer_id','关联客户',[['','请选择客户'],...customerOptions],id||'','required'))+
-    input('name','售卖产品',o?.name||'')+(!editing?(S.actor.role==='admin'?select('owner_id','销售',S.users.filter(u=>u.active&&u.role!=='pm').map(u=>[u.id,u.name]),S.actor.id):`<input type="hidden" name="owner_id" value="${S.actor.id}"><p class="wide form-context">销售：${esc(S.actor.name)}</p>`):'')+
+    catalogOpportunityFields(S,o)+input('name','售卖产品／项目名称',o?.name||'')+(!editing?(S.actor.role==='admin'?select('owner_id','销售',S.users.filter(u=>u.active&&u.role!=='pm').map(u=>[u.id,u.name]),S.actor.id):`<input type="hidden" name="owner_id" value="${S.actor.id}"><p class="wide form-context">销售：${esc(S.actor.name)}</p>`):'')+
     (editing?(S.actor.role==='admin'?select('collaborator_pm','协作PM',[['','未指定'],...S.users.filter(u=>u.role==='pm'&&(u.active||u.id===o.collaborator_pm)).map(u=>[u.id,u.name+(u.active?'':'（已停用）')])],o.collaborator_pm||'',false):''):select('collaborator_pm','协作PM',[['','未指定'],...S.users.filter(u=>u.active&&u.role==='pm').map(u=>[u.id,u.name])],'',false))+
     input('amount','预计商机金额（元）',editing&&knownAmount(forecastAmount(o))?Number(forecastAmount(o))/100:'','number',!editing,'min="0" step="0.01"'+(editing&&isWonStage(o.stage)?' disabled':''))+input('product_amount','预计产品金额（元）',editing&&knownAmount(forecastProduct(o))?Number(forecastProduct(o))/100:'','number',!editing,'min="0" step="0.01" placeholder="无产品时明确填 0"'+(editing&&isWonStage(o.stage)?' disabled':''))+
     (editing&&isWonStage(o.stage)?'<p class="wide opportunity-field-note">原始预估保留；签约金额及产品拆分由合同台账实时提供。</p>':'')+

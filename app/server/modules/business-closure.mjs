@@ -1,3 +1,4 @@
+import {hasCatalog,catalogRefundSnapshot,refundAllocations} from '../product-receipts.mjs';
 import {all,one,run} from '../database.mjs';
 import {assert,cents,text,validDate,today,now} from '../domain.mjs';
 import {assertContractDataAccess} from '../contract-access.mjs';
@@ -5,7 +6,8 @@ import {commissionPreview} from './incentives.mjs';
 import {pendingPlans,reconcileReceipt} from '../collection-ledger.mjs';
 
 const roundedShare=(value,part,total)=>Number((BigInt(value)*BigInt(part)*2n+BigInt(total))/(BigInt(total)*2n));
-export function refundSnapshot(db,receipt,amount,productAmount,preview,beforeId=null) {
+export function refundSnapshot(db,receipt,amount,productAmount,preview,beforeId=null,itemAllocations=null) {
+  if(hasCatalog(db,receipt.contract_id))return catalogRefundSnapshot(db,receipt,amount,itemAllocations,preview,beforeId);
   const previous=one(db,'SELECT COALESCE(SUM(amount),0) amount,COALESCE(SUM(product_amount),0) product FROM payment_refunds WHERE receipt_id=? AND voided_at IS NULL AND (? IS NULL OR id<?)',receipt.id,beforeId,beforeId);
   return preview.realtime_previews.filter(row=>row.kind==='management'||row.sales_id===receipt.owner_id).map(row=>{
     const evidence=row.evidence?.find(p=>p.payment_id===receipt.id);
@@ -29,7 +31,7 @@ export function applyRefundCommissions(db,rows,month,actor,recalculate) {
     WHERE r.voided_at IS NULL AND r.refund_date LIKE ? AND c.retired_at IS NULL ORDER BY r.id`,month+'-%');
   for(const refund of refunds){
     let snapshot=JSON.parse(refund.commission_snapshot);
-    if(snapshot.some(s=>s.amount===null))snapshot=recalculate(refund);
+    if(snapshot.some(s=>s.amount===null)||hasCatalog(db,refund.contract_id))snapshot=recalculate(refund);
     for(const adjustment of snapshot){
       if(actor.role!=='admin'&&!(actor.role==='sales'&&actor.id===adjustment.sales_id&&adjustment.kind==='personal'))continue;
       let row=rows.find(p=>p.sales_id===adjustment.sales_id&&p.kind===adjustment.kind);
@@ -72,12 +74,14 @@ export function handleBusinessClosure(ctx) {
     const refund_date=validDate(b.refund_date,'实际退款日期');assert(refund_date>=receipt.pay_date&&refund_date<=today(),'退款日期须在原到账日至今天之间');
     const product=receipt.product_amount;
     assert(product!=null,'请先核对原到账的产品与服务分配');
+    const catalogRows=hasCatalog(db,receipt.contract_id)?refundAllocations(db,receipt,amount,b.item_allocations):null;
+    if(catalogRows)b.product_amount=catalogRows.filter(i=>i.kind==='标品').reduce((s,i)=>s+i.allocated,0)/100;
     const product_amount=b.product_amount==null||b.product_amount===''?product===0?0:product===receipt.amount?amount:null:cents(b.product_amount,'退款中的产品款',true);
     assert(product_amount!==null&&product_amount<=amount&&product_amount<=net.product_amount&&amount-product_amount<=net.amount-net.product_amount,'请填写有效的退款产品与服务分配');
     const reference_no=text(b.reference_no||'','退款流水号',160,false);
     assert(!reference_no||!one(db,'SELECT id FROM payment_refunds WHERE reference_no=? AND voided_at IS NULL',reference_no),'退款流水号已存在',409);
     const preview=commissionPreview(db,getRules(),{...actor,role:'admin'},receipt.pay_date.slice(0,7),{excludeRefunds:true});
-    const snapshot=refundSnapshot(db,receipt,amount,product_amount,preview);
+    const snapshot=refundSnapshot(db,receipt,amount,product_amount,preview,null,b.item_allocations);
     // Refunds release receipt allocations. The original plan and bank receipt remain traceable.
     let release=Math.max(0,one(db,'SELECT COALESCE(SUM(amount),0) n FROM payment_plan_links WHERE receipt_id=?',receipt.id).n-(net.amount-amount));
     for(const link of all(db,'SELECT * FROM payment_plan_links WHERE receipt_id=? ORDER BY id DESC',receipt.id)){
@@ -87,6 +91,7 @@ export function handleBusinessClosure(ctx) {
       release-=subtract;
     }
     const id=insert('payment_refunds',{receipt_id:receipt.id,amount,product_amount,refund_date,reference_no,reason,commission_snapshot:JSON.stringify(snapshot),recorded_after_payment_id:one(db,'SELECT MAX(id) n FROM payments').n,created_by:actor.id,created_at:now()});
+    if(catalogRows)for(const i of catalogRows)run(db,'INSERT INTO refund_item_allocations VALUES(?,?,?)',id,i.item_id,i.allocated);
     audit(actor,'登记退款','contract',contract.id,{refund_id:id,payment_id:receipt.id,amount,product_amount,refund_date,reason});
     return {id,contract_id:contract.id,message:'退款已登记，净回款、计划余款和退款月提成已更新'};
   }

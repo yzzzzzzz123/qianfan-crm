@@ -12,6 +12,7 @@ export const isMonthlyManagement = row => row.kind === 'management' && /^\d{4}-\
 const messageOf = issue => typeof issue === 'string' ? issue : issue.message || issue.reason || '信息待完善';
 
 const issueActions = {
+  receipt_item_allocation_missing: ['payment-allocation', 'sales'],
   receipt_split_missing: ['payment-allocation', 'sales'], receipt_split_exceeded: ['payment-allocation', 'sales'],
   receipt_date_missing: ['payment-allocation', 'sales'], receipt_source_claim: ['payment-allocation', 'sales'],
   receipt_date_conflict: ['payment-allocation', 'sales'], receipt_prior_incomplete: ['payment-allocation', 'sales'],
@@ -208,6 +209,7 @@ function lineAmount(line) {
 export function commissionBasisLabel(row, line) {
   if(line.component==='adjustment')return '管理员封账调整';
   if(line.component==='refund')return '退款冲减';
+  if (line.component?.startsWith('fixed:')) return '本项实际到账（固定比例）';
   if (line.component === 'product') return '产品实际回款毛利';
   if (line.component === 'service') return isMonthlyManagement(row) ? '开发运维实际回款毛利' : '开发运维实际回款';
   if (line.component === 'legacy') return '合同毛利（原口径）';
@@ -241,6 +243,10 @@ export function buildCommissionExport(S, P = {}) {
   const timestamp=S.commission.updated_at||new Date().toISOString();
   const versions=[...new Set(selected.map(row=>row.policy_version||row.policy?.version||row.scheme||'历史规则'))].join(' / ');
   for(const table of [summaryRows,detailRows,issueRows])for(let i=0;i<table.length;i++)table[i].push(...(i===0?['统计时点','规则版本']: [timestamp,versions]));
+  if(selected.some(row=>row.components?.some(c=>c.type.startsWith('fixed:')))){
+    summaryRows[0].push('固定比例产品实收基数','固定比例产品提成');
+    selected.forEach((row,i)=>{const parts=(row.components||[]).filter(c=>c.type.startsWith('fixed:'));summaryRows[i+1].push(money(parts.reduce((s,c)=>s+(c.base||0),0)),money(parts.reduce((s,c)=>s+(c.total||0),0)));});
+  }
   if(selected.some(row=>row.month_closure)){
     summaryRows[0][3]='当月提成金额(元)';
     summaryRows[0].push('封账版本','首次确认时间','首次确认人','最近调整原因');

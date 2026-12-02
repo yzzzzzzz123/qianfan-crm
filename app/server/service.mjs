@@ -1,3 +1,4 @@
+import {catalogProducts,handleProducts,prepareCatalogMutation,productHistory,productBusinessSummary} from './modules/product-catalog.mjs';
 import {createSalesMap} from './modules/sales-map.mjs';
 import {handleBusinessClosure} from './modules/business-closure.mjs';
 import {createPresence} from './modules/presence.mjs';
@@ -120,6 +121,10 @@ export function createService(
     const value={...buildState({ db, getRules, demo, ding, ai, minutes, ...options }, actor),minutes:actor.role==='pm'?null:{...minutes.summary(actor),...minutes.list(actor)}};
     value.customers=salesMap.decorate(value.customers);
     value.map_service=salesMap.describe();
+    value.catalog_products=actor.role==='pm'?[]:catalogProducts(db);
+    value.contracts=value.contracts.map(c=>({...c,items:c.items.map(i=>actor.role==='pm'?Object.fromEntries(Object.entries(i).filter(([k])=>!['fixed_commission_rate','product_rule_version'].includes(k))):i),payments:c.payments.map(p=>({...p,item_allocations:db.prepare('SELECT * FROM payment_item_allocations WHERE receipt_id=?').all(p.id),refunds:(p.refunds||[]).map(r=>({...r,item_allocations:db.prepare('SELECT * FROM refund_item_allocations WHERE refund_id=?').all(r.id)}))}))}));
+    if(actor.role!=='pm')value.product_business_summary=productBusinessSummary(db,value.contracts,options.month||new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}).slice(0,7));
+    value.opportunities=value.opportunities.map(o=>({...o,product_ids:JSON.parse(o.catalog_product_ids||'[]')}));
     value.customers=value.customers.map(c=>({...c,...(!c.shared?{company_profile:{...companyProfiles.read(c),job:profileQueue.read(c.id)}}:{})}));
     value.company_profiles=actor.role==='admin'?queueSummary():{configured:!!companyProvider.configured,automatic:profileWorker.automatic};
     value.contracts=value.contracts.map(c=>({...c,...(actor.role!=='pm'?{contract_analysis:contractAnalysis.describe(c.id,actor)}:{})}));
@@ -135,6 +140,7 @@ export function createService(
     return value;
   };
   const handlers = [
+    handleProducts,
     context=>salesMap.mutate(context),
     handleBusinessClosure,
     handleWinReports,
@@ -184,9 +190,10 @@ export function createService(
       salesMap,
       winReports,
     };
+    const catalogAfter=prepareCatalogMutation(context);
     for (const handleModule of handlers) {
       const result = handleModule(context);
-      if (result !== undefined) return result;
+      if (result !== undefined) {catalogAfter(result);return result;}
     }
     throw new AppError("接口不存在", 404);
   }
@@ -243,6 +250,8 @@ export function createService(
     }
     if (method === "GET") {
       const mapResult=await salesMap.read(path,new URL(req.url||path,'http://localhost').searchParams,actor);if(mapResult)return mapResult;
+      if(path==='/api/products'){assert(actor.role!=='pm','当前角色无权查看产品目录',403);return {body:{products:catalogProducts(db)}};}
+      if(path==='/api/products/history')return {body:productHistory({db,actor})};
       if(path==='/api/company-profiles/status'){admin(actor);return {body:queueSummary()};}
       const params=new URL(req.url||path,'http://localhost').searchParams;
       const customerTransfer=path.match(/^\/api\/customers\/(\d+)\/transfer-preview$/);

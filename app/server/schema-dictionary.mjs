@@ -1,5 +1,6 @@
 // Business meaning only. Physical columns are always inspected from the live database.
 export const tablePurposes={
+  product_catalog:'统一标准产品、业务线、匹配别名及后续合同默认计提规则',payment_item_allocations:'每笔真实到账对合同明细的人工分配，金额为整数分',refund_item_allocations:'每笔真实退款对应原回款的逐项分配',product_rule_changes:'合同产品归属与特殊比例的不可覆盖变更依据',
   customer_locations:'客户详细地址对应的GCJ02地图核对位置、核对人及地址变化后的待核对状态',
   commission_month_closures:'成员月度提成的不可覆盖封账及管理员调整版本，保留原确认及计算依据',
   monthly_targets:'季度目标在三个月的明确分配，合计与季度目标一致',
@@ -23,6 +24,8 @@ export const tablePurposes={
   audit:'业务修改、权限变更与实际操作者审计',mutations:'写入请求幂等去重及原响应',workspace_revision:'并发修改版本及AI确认前的资料版本校验',daily_reports:'已停用自动生成的历史日报快照，保留原记录供追溯',schema_version:'已完成数据库迁移的版本记录',
 };
 export const commonColumnPurposes={
+  active:'是否允许后续选择，停用不删除历史归属',
+  product_id:'经人工确认的标准产品编号，历史未归类为NULL',business_line:'dingtalk钉钉、sparnow生图平台、other其他业务',commission_mode:'legacy沿用原梯度或fixed逐项到账固定比例',fixed_commission_rate:'合同确认时的个人固定比例，0至1，管理员例外需留痕',product_rule_version:'合同确认时的产品规则版本，不随目录修改追改',catalog_product_ids:'商机确认的标准产品编号数组',code:'标准产品稳定编码',keywords:'仅用于推荐的产品别名JSON数组',commission_rate:'后续确认合同使用的默认固定比例',receipt_id:'原实际到账流水编号',refund_id:'原退款编号',item_id:'本合同真实明细编号',before_value:'规则变更前完整依据JSON',after_value:'规则变更后依据JSON',actor_id:'实际执行归类或特殊比例调整的管理员／业务负责人',
   reference_no:'本笔实际到账的银行流水号或凭证号，用于核对疑似重复款项',voided_at:'收款计划未核销余款的作废时间，不作废已到账流水',void_reason:'收款计划余款作废的明确依据',terminated_at:'合同经管理员核对后的终止时间，原应收实收与提成继续保留',termination_reason:'合同终止的管理员核对说明',
   id:'本表记录主键',name:'记录的业务名称',created_at:'记录建立时间',updated_at:'最近维护时间',
   owner_id:'日常新增必填；有来源依据的历史未映射销售保留NULL，不创建占位成员',customer_id:'关联客户档案',opportunity_id:'关联商机',contract_id:'关联合同',

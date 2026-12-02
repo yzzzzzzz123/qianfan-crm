@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {all} from '../database.mjs';
+import {all,one} from '../database.mjs';
 import {today} from '../domain.mjs';
 import {allocate,bandFor} from '../sales-policy.mjs';
 import {commissionInputs} from './commission-inputs.mjs';
@@ -18,11 +18,12 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
   const inputs=commissionInputs(db,month),ledger=receiptMarginLedger(db,month);
   const batches=all(db,"SELECT * FROM commission_batches WHERE kind='personal' AND period=?",month);
   const legacySettled=new Set(all(db,"SELECT DISTINCT contract_id FROM commission_lines l JOIN commission_batches b ON b.id=l.batch_id WHERE b.kind='personal' AND l.component='legacy'").map(l=>l.contract_id));
+  const catalogReviewed=new Set(all(db,"SELECT DISTINCT entity_id FROM audit WHERE action='历史产品归类与全期间补算' AND entity='contract'").map(r=>r.entity_id));
   const relevant=u=>u.active!==0||batches.some(b=>b.sales_id===u.id)||inputs.claims.some(p=>p.sales_id===u.id)||contracts.some(c=>c.owner_id===u.id&&(c.sign_date.startsWith(month)||receipts.some(p=>p.contract_id===c.id&&(p.pay_date?.startsWith(month)||!p.pay_date&&p.created_at?.startsWith(month)))));
   return users.filter(u=>relevant(u)&&(actor.role==='admin'||actor.role==='sales'&&actor.id===u.id)).map(user=>{
     const fixedGrade=user.id===manager;
     const performance=fixedGrade?{grade:'A',status:'fixed',review_id:null}:performanceFor(db,rules,user,month),grade=performance.grade;
-    const contractIssues=[],notices=[],productBases=[],serviceBases=[],evidence=[],unresolved=[],excludedContracts=[];
+    const contractIssues=[],notices=[],productBases=[],serviceBases=[],fixedBases=[],evidence=[],unresolved=[],excludedContracts=[];
     const issue=createCommissionIssueRecorder(contractIssues,user.id);
     const owned=contracts.filter(c=>c.owner_id===user.id);
     let productIncomplete=false,serviceIncomplete=false;
@@ -33,12 +34,13 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
       const actual=ledger.rows.filter(r=>r.contract_id===contract.id);
       const claims=ledger.claims.filter(r=>r.contract_id===contract.id);
       if(!actual.length&&!claims.length)continue;
-      if(legacySettled.has(contract.id)) {
+      if(legacySettled.has(contract.id)&&!catalogReviewed.has(contract.id)) {
         const reason='该合同存在旧口径个人提成记录，尚未确定是否切换月度口径，请管理员核对历史依据';
         issue(contract,'legacy_settlement',reason);
         excludedContracts.push({contract_id:contract.id,contract_name:contract.name,reason,scheme:'legacy-history'});
         productIncomplete=true;serviceIncomplete=true;unresolvedLine(contract,'unknown',reason);continue;
       }
+      if(legacySettled.has(contract.id)&&catalogReviewed.has(contract.id))issue(contract,'catalog_legacy_reviewed','旧结算快照保留，当前按管理员确认的产品归属重算，请核对历史差额',{pending:false});
       for(const claim of claims){issue(contract,'receipt_source_claim',claim.reason);unresolvedLine(contract,'unknown',claim.reason);productIncomplete=true;serviceIncomplete=true;}
       for(const receipt of actual){
         const {items,diagnostics:ledgerDiagnostics,...proof}=receipt;evidence.push(proof);
@@ -52,6 +54,17 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
           (component==='product'?productBases:serviceBases).push(...result);
         };
         if(!receipt.allocation_valid){unresolvedLine(contract,'unknown',diagnostics.map(i=>i.message).join('；')||'本笔到账依据待补齐');productIncomplete=true;serviceIncomplete=true;continue;}
+        if(receipt.catalog_lines){
+          for(const i of receipt.catalog_lines.filter(i=>i.received>0)){
+            const row={...i,id:i.item_id,contract_id:contract.id,contract_name:contract.name,owner_id:user.id,payment_id:receipt.payment_id};
+            if(i.commission_mode==='fixed'){fixedBases.push({...row,base:i.received});continue;}
+            if(i.kind==='标品'){
+              if(i.gross_margin==null){unresolvedLine(contract,'product','产品回款毛利依据待补齐');productIncomplete=true;}
+              else productBases.push({...row,base:i.gross_margin});
+            }else serviceBases.push({...row,base:i.received});
+          }
+          continue;
+        }
         append('product',receipt.product_gross_margin,items.filter(i=>i.kind==='标品'));
         if(receipt.service_received>0&&!receipt.service_classification_confirmed){unresolvedLine(contract,'service','服务分类待核对，请将明细归入实施、交付、定开或运维');serviceIncomplete=true;}
         else append('service',receipt.service_received,items.filter(isServiceItem));
@@ -96,6 +109,13 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
       const tier=commissionTier(policy.service,base,{grade,basisComplete:!serviceMonthlyProvisional&&!group.some(i=>i.provisional),scope:policy.service_aggregation,ruleConfirmed:policy.service_scope_confirmed});
       price(group,rate,'service',!policy.service_scope_confirmed||serviceMonthlyProvisional,tier);
     }
+    const fixedCumulative=new Map();
+    for(const i of fixedBases){
+      const key=i.product_id+':'+i.fixed_commission_rate,previous=fixedCumulative.get(key)||{base:0,total:0};
+      const rate=i.fixed_commission_rate,base=previous.base+i.base,next=Number.isFinite(rate)?roundRate(base,rate):null;
+      const amount=next==null?null:next-previous.total;fixedCumulative.set(key,{base,total:next||0});
+      lines.push({item_id:i.item_id,product_id:i.product_id,business_line:i.business_line,product_rule_version:i.product_rule_version,payment_id:i.payment_id,contract_id:i.contract_id,contract_name:i.contract_name,owner_id:user.id,kind:i.kind,product:i.name,component:'fixed:'+i.product_id,base:i.base,rate,entitlement:amount,amount,known:amount!==null,amount_pending:amount===null,provisional:false,basis:'实际到账 × 合同确认的固定比例'});
+    }
     lines.push(...unresolved);
     const numeric=lines.filter(l=>l.amount!==null),known=lines.filter(l=>l.known&&l.amount!==null);
     const estimatedTotal=numeric.length?numeric.reduce((s,l)=>s+l.amount,0):lines.length?null:0;
@@ -111,6 +131,11 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
       const total=numbers.length?numbers.reduce((s,l)=>s+l.amount,0):part.length||basisPending?null:0;
       return {type,label:type==='product'?'产品回款毛利':'开发运维回款',basis:type==='product'?'当月产品实际回款 × 合同有效产品毛利率，按毛利合计选档':policy.service_aggregation==='contract'?'每份合同的实施、交付、定开、运维实际回款选档':'当月实施、交付、定开、运维实际回款合计选档',base:type==='product'?productBase:serviceBase,rate:type==='product'?productBase===0&&basisPending?null:productRate:!serviceGroups.size&&!basisPending?0:serviceGroups.size===1?part.find(l=>l.kind)?.rate??null:null,total,estimated_total:total,calculated_total:determinate.length?determinate.reduce((s,l)=>s+l.amount,0):part.length||basisPending?null:0,amount_pending:basisPending||part.some(l=>l.amount===null),partial:basisPending||part.some(l=>l.amount===null||l.provisional),provisional:part.some(l=>l.provisional)};
     });
+    for(const type of new Set(lines.filter(l=>l.component.startsWith('fixed:')).map(l=>l.component))){
+      const part=lines.filter(l=>l.component===type),rates=[...new Set(part.map(l=>l.rate))],p=one(db,'SELECT name FROM product_catalog WHERE id=?',Number(type.split(':')[1]));
+      const pending=part.some(l=>l.amount==null),total=pending?null:part.reduce((s,l)=>s+l.amount,0);
+      components.push({type,label:(p?.name||'固定比例产品')+'提成',basis:'按逐项实际到账计算；不参与钉钉梯度，不受绩效与费用影响',base:part.reduce((s,l)=>s+l.base,0),rate:rates.length===1?rates[0]:null,total,estimated_total:total,calculated_total:total,amount_pending:pending,partial:pending});
+    }
     const issues=[...new Set([...contractIssues.map(i=>`${i.contract_name}：${i.message}`),...notices.map(i=>i.message)])];
     const pendingContracts=new Set(contractIssues.filter(i=>i.pending).map(i=>i.contract_id));
     const amountPending=lines.some(l=>l.amount===null),partial=amountPending||lines.some(l=>l.provisional);

@@ -1,3 +1,4 @@
+import {installCatalogController,mountCatalogFields,collectItemAllocations} from './modules/product-catalog.js';
 import {createSalesMapController} from './modules/sales-map.js';
 import {mountAddressEditor,mapConfigForm} from './modules/sales-map-address.js';
 import {syncMonthAdjustment} from './modules/commission-month-closures.js';
@@ -116,7 +117,8 @@ const toast = (msg, error = false) => {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("visible"), 4500);
 };
-const minutesController=createMinutesController({getS:()=>S,getP,openHtml,content,reload,toast});
+
+installCatalogController(()=>S,{api,reload,openHtml,toast});const minutesController=createMinutesController({getS:()=>S,getP,openHtml,content,reload,toast});
 async function showExpenses(contractId){expenseData=await api('/contracts/'+contractId+'/expenses');openHtml(expenseWorkspace(S,expenseData),true);}
 async function showRecycle(filters={}){recycleFilters=filters;const query=new URLSearchParams(Object.entries(filters).filter(([,v])=>v!==''&&v!=null));const data=await api('/records/recycle?'+query);openHtml(recycleWorkspace(S,data),true);mountRecycleWorkspace(dialog.querySelector('.recycle-workspace'),{search:showRecycle,preview:showRecyclePreview,onError:e=>toast(e.message,true)});}
 async function showRecyclePreview({type,id}){const data=await api('/records/recycle/preview?'+new URLSearchParams({type,id}));openHtml(recyclePreviewForm(S,data));}
@@ -273,6 +275,7 @@ document.addEventListener('toggle',event=>{
 function openForm(type, id = "", quarter = "") {
   formReturn = panel?{...panel,scrollTop:dialog.scrollTop,...customerSections()}:null;
   openHtml(formContent(S, type, id, quarter), false);
+  mountCatalogFields(dialog,S);
   const versionRecord=['contract-meta','contract-maintain','contract-items','contract-project','contract-terminate'].includes(type)?S.contracts.find(c=>c.id===Number(id)):type==='edit-customer'?S.customers.find(c=>c.id===Number(id)):type==='edit-opportunity'?S.opportunities.find(o=>o.id===Number(id)):null;
   if(versionRecord?.version){const hidden=document.createElement('input');hidden.type='hidden';hidden.name='expected_version';hidden.value=versionRecord.version;dialog.querySelector('form')?.append(hidden);}
   if(closureFormTypes.has(type))dialog.querySelector('form')?.classList.add('compact-business-form');
@@ -932,6 +935,7 @@ document.addEventListener("submit", async (e) => {
       path = "/opportunities/" + id;
       method = "PATCH";
       body=opportunityEditPayload(S,type,id,b);
+      if(type==='edit-opportunity')body.product_ids=[...form.querySelectorAll('[data-opportunity-product]:checked')].map(i=>Number(i.value));
       if(!Object.keys(body).length){close();toast('没有需要保存的修改');return;}
       if(Object.hasOwn(body,'product_amount')&&(body.product_amount==null||String(body.product_amount).trim()==='')){
         const previous=S.opportunities.find(record=>record.id===id);
@@ -1060,6 +1064,8 @@ document.addEventListener("submit", async (e) => {
     if(b.expected_version!==undefined)body.expected_version=Number(b.expected_version);
     if(type==='target'&&[b.month_1,b.month_2,b.month_3].some(v=>v!==undefined&&v!=='')&&![b.month_1,b.month_2,b.month_3].every(v=>v!==undefined&&v!==''))throw new Error('请完整填写三个月目标，或全部留空按季度均分');
     if(type==='target'&&[b.month_1,b.month_2,b.month_3].every(v=>v!==undefined&&v!==''))body.monthly_amounts=[b.month_1,b.month_2,b.month_3];
+    if(type==='opportunity')body.product_ids=[...form.querySelectorAll('[data-opportunity-product]:checked')].map(i=>Number(i.value));
+    if(form.querySelector('[data-item-allocations]')){body.item_allocations=collectItemAllocations(form);delete body.product_amount;}
     const result = await api(path, { method, body, key: form.dataset.key });
     const showSavedDetail=dialog.open&&dialog.contains(form);
     if(showSavedDetail){dialog.close();panel=null;formReturn=null;}
