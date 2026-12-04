@@ -1,4 +1,5 @@
 import {migrateProductCatalog} from './product-catalog-schema.mjs';
+import {migrateCommissionMarginReviews} from './commission-margin-schema.mjs';
 import {migrateSalesMap} from './sales-map-schema.mjs';
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
@@ -139,6 +140,7 @@ export function openDatabase(filename) {
   migrateCommissionMonths(db);
   migrateSalesMap(db);
   migrateProductCatalog(db);
+  migrateCommissionMarginReviews(db);
   return db;
   } catch(error) {db.close();throw error;}
 }

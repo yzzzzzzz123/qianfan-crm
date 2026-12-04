@@ -39,13 +39,14 @@ export function monthCloseForm(S,type,id){
   if(type==='commission-month-adjust'){
     if(!admin||!c)return empty('已封账提成仅管理员可调整');
     const kinds=c.history.at(-1).amounts.map(r=>r.kind);
+    const keepManual=S.commission.margin_review_count>0,manual=keepManual?S.commission.realtime_previews.filter(r=>r.sales_id===a.sales_id).reduce((sum,r)=>sum+(r.manual_adjustment||0),0):0;
     return formShell('管理员调整月度封账',a.name+' · '+a.period+' · 当前第 '+c.version+' 版',
       hidden('period',a.period)+hidden('closure_id',c.id)+hidden('fingerprint',a.fingerprint)+
       `<p class="wide workflow-notice">当前封账合计 ${plainMoney(c.total)}。新调整追加为下一版，原确认和历史调整均保留。</p>`+
       `<div class="wide">${select('mode','调整方式',[['delta','在当前封账金额上增减调整'],...(a.ready?[['recalculate','采用当前最新资料重新核算']]:[])],'delta')}</div>`+
       kinds.map(kind=>input(kind+'_delta',(kind==='personal'?'个人提成':'团队管理提成')+'调整额（元）',0,'number',false,'step="0.01" data-month-delta')).join('')+
       '<p class="wide field-help" data-month-delta-help>正数为增加，负数为扣减；增减调整不改写原合同和到账流水。</p>'+
-      `<p class="wide workflow-notice" data-month-recalculate hidden>重新核算将采用当前计算金额 ${a.live_total==null?'待完善':plainMoney(a.live_total)}，替代上一版金额，之前的人工调整仅保留在历史版本。</p>`+
+      `<p class="wide workflow-notice" data-month-recalculate hidden>重新核算将采用当前计算金额 ${a.live_total==null?'待完善':plainMoney(a.live_total+manual)}，替代上一版金额。${keepManual?'本月含毛利核定，原有独立金额调整继续保留。':'之前的人工调整仅保留在历史版本。'}</p>`+
       textarea('reason','本次调整原因与依据','',true)+'<label class="wide workflow-check"><input type="checkbox" name="acknowledged" required>已核对本次调整，保留原封账及调整记录</label>',type,id,'保存管理员调整');
   }
 }

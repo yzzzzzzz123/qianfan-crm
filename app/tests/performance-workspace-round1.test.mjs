@@ -26,6 +26,17 @@ test('得分依据展示真实计分次数、归并不计分原因和精确原�
   assert.match(html,/计入 0.5 分/);assert.match(html,/同商机同日已计分/);assert.match(html,/登记人 协作人 · 计分归属 销售甲/);
   assert.doesNotMatch(html,/<img src=x/);assert.match(html,/&lt;img/);
 });
+test('续费漏斗依据明确显示未计分，新规则说明不套用到旧锁定快照',()=>{
+  const S=state(),p=S.performance[0];
+  p.score_ledger=[{kind:'opportunity',source_id:11,category:'funnel',title:'续费商机核对',sale_type:'续费',date:'2026-11-01',amount:980000,counted:false,points:0,reason:'续费商机不计入新增漏斗绩效分'}];
+  let html=performance(S,{});
+  assert.match(html,/0 次计分 · 1 条依据/);assert.match(html,/未计分/);assert.match(html,/1 条依据未计分，展开明细可查看原因/);
+  p.status='confirmed';p.calculation_rules={...performanceDefaults};p.score_ledger=[];
+  const card=()=>performance(S,{}).split('data-performance-user="2"')[1].split('</section></div><details class="panel performance-current-rules"')[0];
+  assert.doesNotMatch(card(),/续费商机不计入新增漏斗绩效分/);
+  p.funnel_renewals_excluded=true;
+  assert.match(card(),/续费商机不计入新增漏斗绩效分/);
+});
 test('已锁定历史卡使用当月规则并明确旧版缺少阈值，不拿当前规则解释历史',()=>{
   const S=state(),p=S.performance[0];S.period=p.month='2025-10';p.status='confirmed';p.calculation_rules={...performanceDefaults,meeting:2,cap:20};
   S.rules.performance.meeting=8;S.rules.performance.cap=10;

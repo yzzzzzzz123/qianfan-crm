@@ -2,7 +2,7 @@
 const xml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const crcTable=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 const crc32=bytes=>{let n=0xffffffff;for(const b of bytes)n=crcTable[(n^b)&255]^(n>>>8);return (n^0xffffffff)>>>0;};
-function zip(entries) {
+export function zip(entries) {
   const locals=[],directory=[];let offset=0;
   for(const [filename,content] of entries) {
     const name=Buffer.from(filename),data=Buffer.from(content),crc=crc32(data);

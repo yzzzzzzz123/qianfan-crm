@@ -1,5 +1,6 @@
 // Business meaning only. Physical columns are always inspected from the live database.
 export const tablePurposes={
+  commission_margin_reviews:'按成员、月份、实际到账和合同明细核定扣费后回款毛利的不可覆盖版本；不改合同原毛利，管理员注明原因',
   product_catalog:'统一标准产品、业务线、匹配别名及后续合同默认计提规则',payment_item_allocations:'每笔真实到账对合同明细的人工分配，金额为整数分',refund_item_allocations:'每笔真实退款对应原回款的逐项分配',product_rule_changes:'合同产品归属与特殊比例的不可覆盖变更依据',
   customer_locations:'客户详细地址对应的GCJ02地图核对位置、核对人及地址变化后的待核对状态',
   commission_month_closures:'成员月度提成的不可覆盖封账及管理员调整版本，保留原确认及计算依据',
@@ -37,6 +38,7 @@ export const commonColumnPurposes={
   key:'配置或幂等记录的唯一键',version:'版本号',
 };
 export const columnPurposes={
+  commission_margin_reviews:{period:'核定的实际到账月份',sales_id:'原回款归属销售',contract_id:'来源合同',payment_id:'来源实际到账',item_id:'来源有效合同明细',version:'本笔本项核定版本',action:'set核定或restore恢复系统计算',system_margin:'核定时系统回款毛利，整数分，未知可空',margin:'管理员核定扣费后回款毛利，整数分，可为负；restore为空',source_fingerprint:'来源实际到账及合同行项的核对指纹',source_value:'核定时来源依据JSON',previous_id:'前一版核定编号',reason:'管理员必填核定依据',created_by:'核定管理员',created_at:'核定时间'},
   customer_locations:{matched_address:'位置核对时客户详细地址的快照，地址变化后旧点失效',longitude:'高德GCJ02经度',latitude:'高德GCJ02纬度',coordinate_type:'坐标口径固定gcj02',poi_name:'经核对的地图地点名称',poi_id:'高德地点编号，手工选点可为空',precision:'高德匹配精度或人工点选说明',verified_by:'实际核对地图位置的业务成员',verified_at:'核对时间',state:'confirmed已核对或needs_review地址变化待重新核对'},
   commission_month_closures:{sales_id:'本月提成所属业务成员',period:'月度提成月份YYYY-MM',action:'confirm首次确认、adjust管理员金额调整或recalculate重新核算',snapshot:'该版本个人及团队提成、到账和计算依据快照',total:'个人与团队管理提成合计，整数分',source_fingerprint:'核对时实时计算依据的校验指纹',created_by:'实际确认或调整的成员'},
   monthly_targets:{month:'签约目标对应自然月，YYYY-MM'},

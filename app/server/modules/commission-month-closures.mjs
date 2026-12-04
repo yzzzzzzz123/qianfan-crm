@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {all,one} from '../database.mjs';
 import {assert,cents,now,period,text} from '../domain.mjs';
 import {isCommissionPending} from '../../public/modules/commission-view-model.js';
+import {hasMonthMarginReview} from '../commission-margin-ledger.mjs';
 
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const amount=row=>row.estimated_total??row.total;
@@ -21,11 +22,18 @@ function receipts(db,data,id){
   const paid=data.receipt_review.filter(r=>r.sales_id===id),refunds=all(db,`SELECT r.amount,r.product_amount FROM payment_refunds r JOIN payments p ON p.id=r.receipt_id JOIN contracts c ON c.id=p.contract_id WHERE c.owner_id=? AND c.retired_at IS NULL AND r.voided_at IS NULL AND r.refund_date LIKE ?`,id,data.period+'-%');
   return {amount:paid.reduce((s,r)=>s+r.amount,0)-refunds.reduce((s,r)=>s+r.amount,0),product_amount:paid.some(r=>!Number.isSafeInteger(r.product_amount))?null:paid.reduce((s,r)=>s+r.product_amount,0)-refunds.reduce((s,r)=>s+r.product_amount,0)};
 }
-function snapshot(db,data,id,actor){
+export function captureMonthSnapshot(db,data,id,actor){
   const rows=structuredClone(ownRows(data,id)),cash=receipts(db,data,id);
   for(const row of rows)row.frozen_receipts=row.kind==='personal'?cash:{amount:row.received_amount,label:'团队本月实际回款总额'};
   const receiptIds=new Set(rows.flatMap(r=>(r.evidence||[]).map(e=>e.payment_id)));
   return {rows,receipt_review:data.receipt_review.filter(r=>r.sales_id===id||receiptIds.has(r.payment_id)),recorded_by:{id:actor.id,name:actor.name,role:actor.role}};
+}
+export function preserveMonthManualAdjustments(saved,priorSnapshot,actor){
+ const prior=JSON.parse(priorSnapshot);
+ saved.rows=saved.rows.map(row=>{const old=prior.rows.find(r=>r.kind===row.kind),delta=old?.manual_adjustment||0;
+  return delta?adjustRow(row,delta,'保留此前管理员金额调整',actor):row;
+ });
+ return saved;
 }
 const historyRecord=row=>{
   const saved=JSON.parse(row.snapshot);
@@ -90,7 +98,7 @@ export function handleCommissionMonths(ctx,preview){
     assert(!readiness(rows,month),readiness(rows,month),409);
     assert(b.fingerprint===fingerprint,'计算依据已更新，请刷新后重新核对封账金额',409);
     reason=text(b.reason||'','封账说明',1000,actor.id!==id);
-    saved=snapshot(db,data,id,actor);action='confirm';
+    saved=captureMonthSnapshot(db,data,id,actor);action='confirm';
   }else{
     assert(actor.role==='admin','已封账提成仅管理员可调整',403);assert(prior,'该月份尚未封账',409);
     assert(Number(b.closure_id)===prior.id,'封账记录已被调整，请重新打开核对',409);
@@ -98,7 +106,9 @@ export function handleCommissionMonths(ctx,preview){
     if(b.mode==='recalculate'){
       assert(!readiness(rows,month),readiness(rows,month),409);
       assert(b.fingerprint===fingerprint,'实时计算依据已更新，请刷新后重试',409);
-      saved=snapshot(db,data,id,actor);action='recalculate';
+      saved=captureMonthSnapshot(db,data,id,actor);
+      if(hasMonthMarginReview(db,month))preserveMonthManualAdjustments(saved,prior.snapshot,actor);
+      action='recalculate';
     }else{
       assert(b.mode==='delta','请选择调整方式');
       const deltas={personal:signedCents(b.personal_delta,'个人提成调整额'),management:signedCents(b.management_delta,'团队提成调整额')};

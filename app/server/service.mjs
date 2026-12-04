@@ -1,4 +1,6 @@
 import {catalogProducts,handleProducts,prepareCatalogMutation,productHistory,productBusinessSummary} from './modules/product-catalog.mjs';
+import {handleCommissionMarginReviews,monthlyCommissionDetails} from './modules/commission-margin-reviews.mjs';
+import {buildMonthlyCommissionWorkbook} from './commission-workbook.mjs';
 import {createSalesMap} from './modules/sales-map.mjs';
 import {handleBusinessClosure} from './modules/business-closure.mjs';
 import {createPresence} from './modules/presence.mjs';
@@ -140,6 +142,7 @@ export function createService(
     return value;
   };
   const handlers = [
+    handleCommissionMarginReviews,
     handleProducts,
     context=>salesMap.mutate(context),
     handleBusinessClosure,
@@ -249,6 +252,12 @@ export function createService(
       actor={...user,_request_id:operator._request_id,...(user.id!==operator.id?{_operator_id:operator.id}:{})};
     }
     if (method === "GET") {
+      if(path==='/api/commissions/month-details'||path==='/api/commissions/month-export'){
+        const query=new URL(req.url||path,'http://localhost').searchParams;
+        assert([...query.keys()].every(k=>k==='month'),'月度完整导出不接受页面筛选，请只选择月份');
+        const month=query.get('month');
+        return {body:path.endsWith('/month-export')?buildMonthlyCommissionWorkbook(db,getRules(),actor,month):monthlyCommissionDetails(db,getRules(),actor,month)};
+      }
       const mapResult=await salesMap.read(path,new URL(req.url||path,'http://localhost').searchParams,actor);if(mapResult)return mapResult;
       if(path==='/api/products'){assert(actor.role!=='pm','当前角色无权查看产品目录',403);return {body:{products:catalogProducts(db)}};}
       if(path==='/api/products/history')return {body:productHistory({db,actor})};

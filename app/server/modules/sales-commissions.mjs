@@ -35,8 +35,8 @@ export function salesCommissionPreviews(db,rules,actor,month,performanceFor,mana
         if(base===null||base<=0)return;
         for(const item of allocate(base,rows))bases.push({...item,item_id:item.id,base:item.base,component,owner_id:r.sales_id,contract_name:r.contract_name});
       };
-      if(r.catalog_lines){
-        for(const i of r.catalog_lines){
+      if(r.review_lines||r.catalog_lines){
+        for(const i of (r.review_lines||r.catalog_lines)){
           if(!management&&i.commission_mode==='fixed')continue;
           const base=management||i.kind==='标品'?i.gross_margin:i.received;
           if(base>0)bases.push({...i,item_id:i.item_id,payment_id:r.payment_id,base,component:i.kind==='标品'?'product':'service',owner_id:r.sales_id,contract_name:r.contract_name});
@@ -65,14 +65,16 @@ export function salesCommissionPreviews(db,rules,actor,month,performanceFor,mana
     if(locked.some(b=>schemeOf(b)!==RECEIPT_MARGIN_SCHEME))issues.push('同月已有其他算法的结算，须先核对历史快照');
     const contractIds=new Set(receipts.map(r=>r.contract_id));
     if(lockedLines.some(l=>l.kind===kind&&l.sales_id===user.id&&contractIds.has(l.contract_id)&&schemeOf(l)!==RECEIPT_MARGIN_SCHEME))issues.push('到账合同已有其他算法的历史结算，须核对避免重复计提');
-    const lines=[];
+    const lines=[],priorApplied=new Set();
     const teamProductTotal=management?roundRate(productBase,teamRate):0;
     for(const component of ['product','service']){
       const rate=component==='product'?productRate:serviceRate;
       let cumulative=management&&component==='service'?productBase:0,allocated=management&&component==='service'?teamProductTotal:0;
       for(const row of [...groups.values()].filter(r=>r.component===component)){
         cumulative+=row.base;const entitlement=rate===null?0:roundRate(cumulative,rate)-allocated;allocated+=entitlement;
-        const prior=sum(lockedLines.filter(l=>l.sales_id===user.id&&l.kind===kind&&l.period===month&&l.component===component&&l.item_id===row.item_id),'amount');
+        const priorKey=component+':'+row.item_id;
+        const prior=priorApplied.has(priorKey)?0:sum(lockedLines.filter(l=>l.sales_id===user.id&&l.kind===kind&&l.period===month&&l.component===component&&l.item_id===row.item_id),'amount');
+        priorApplied.add(priorKey);
         if(row.item_id==null)issues.push(`${row.contract_name}：缺少可锁定的合同明细`);
         lines.push({item_id:row.item_id,...(row.payment_id?{payment_id:row.payment_id}:{}),contract_id:row.contract_id,contract_name:row.contract_name,owner_id:row.owner_id,kind:row.kind,product:row.name,component,base:row.base,rebate_rate:row.rate??0,rate,entitlement,amount:entitlement-prior,
           basis:component==='product'||management?'receipt_gross_margin':'service_receipts'});

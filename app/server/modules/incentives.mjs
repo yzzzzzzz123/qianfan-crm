@@ -1,4 +1,5 @@
 import {applyMonthClosures,handleCommissionMonths} from './commission-month-closures.mjs';
+import {hasMonthMarginReview} from '../commission-margin-ledger.mjs';
 import {applyRefundCommissions,refundSnapshot} from './business-closure.mjs';
 import {assertContractDataAccess,canManageContractData} from '../contract-access.mjs';
 import { createHash } from 'node:crypto';
@@ -83,10 +84,11 @@ export function commissionPreview(db, rules, actor, requested, {excludeRefunds=f
   });
   if(monthly&&!excludeRefunds)applyRefundCommissions(db,realtime_previews,selected,actor,refund=>{
     const receipt=one(db,'SELECT p.*,c.owner_id FROM payments p JOIN contracts c ON c.id=p.contract_id WHERE p.id=?',refund.receipt_id);
-    return refundSnapshot(db,receipt,refund.amount,refund.product_amount,commissionPreview(db,rules,{...actor,role:'admin'},receipt.pay_date.slice(0,7),{excludeRefunds:true}),refund.id);
+    return refundSnapshot(db,receipt,refund.amount,refund.product_amount,commissionPreview(db,rules,{...actor,role:'admin'},receipt.pay_date.slice(0,7),{excludeRefunds:true,excludeMonthClosures:hasMonthMarginReview(db,receipt.pay_date.slice(0,7))}),refund.id);
   });
   for(const row of realtime_previews)if(row.refund_adjustment||row.lines.some(l=>l.component==='refund')){row.fingerprint=digest({fingerprint:row.fingerprint,lines:row.lines});row.unpaid_amount=row.estimated_total==null?null:row.estimated_total-(row.paid||0);}
   const model={period:selected,mode:monthly?'month':policy.period,legacy_mode:policy.period,trial_only:trialOnly,realtime:true,updated_at:now(),live_pay_enabled:false,realtime_previews,sales_basis:salesBasis,receipt_review:commissionReceiptReview(db,actor,selected),previews,batches:visibleBatches,disbursements:visibleBatches.filter(b=>b.status==='paid').map(b=>({...b,source_batch_id:b.id,note:b.paid_note}))};
+  if(monthly)model.margin_review_count=one(db,'SELECT COUNT(*) n FROM commission_margin_reviews WHERE period=? AND (?=1 OR sales_id=?)',selected,actor.role==='admin'?1:0,actor.id).n;
   return monthly&&!excludeMonthClosures?applyMonthClosures(db,model,actor):model;
 }
 
@@ -119,7 +121,7 @@ export function performanceFor(db,rules,user,month=period(),options={}) {
   const priorDate=new Date(`${month}-15T12:00:00Z`);priorDate.setUTCMonth(priorDate.getUTCMonth()-1);
   const prev=one(db,"SELECT snapshot FROM performance_reviews WHERE user_id=? AND month=? AND status='confirmed'",user.id,priorDate.toISOString().slice(0,7));
   const evidenceOf=category=>score_ledger.filter(x=>x.category===category).map(x=>({...x,id:x.source_id,user_id:x.recorded_user_id,name:x.kind==='activity'?undefined:x.title,summary:x.title,activity_date:x.date}));
-  return {user_id:user.id,name:user.name,review_id:review?.id||null,month,process,raw,automatic_raw:process.raw,uncapped_raw:detail.uncapped_raw,category_scores:detail.category_scores,score_ledger,processPoints,resultPoints:eligible?resultPoints:null,automatic_total:eligible?automaticTotal:null,system_total:eligible?systemTotal:null,final_score:review?.final_score??null,total:eligible?total:null,grade:eligible?grade?.grade||null:null,salary_factor:eligible?grade?.factor??null:null,eligible,inactive:user.active===0,missing_reason:!eligible?'不参与绩效':!quarterly?`缺少 ${q} 合同额目标`:null,quarterly_target:quarterly,monthly_target:monthlyTarget,actual,achievement,adjustment:review?.adjustment??null,adjustment_limited:review?.adjustment>p.cap,calculation_rules:Object.fromEntries(Object.keys(performanceDefaults).map(k=>[k,p[k]])),grade_rules_snapshot:p.grades,reason:review?.reason||'',review_meta,status:'draft',updated_at:now(),consecutive_d:!!(eligible&&grade?.grade==='D'&&prev&&JSON.parse(prev.snapshot).grade==='D'),evidence:{contracts,meetings:evidenceOf('meeting'),visits:evidenceOf('visit'),opportunities:evidenceOf('funnel'),quotes:evidenceOf('quote')}};
+  return {user_id:user.id,name:user.name,review_id:review?.id||null,month,process,raw,automatic_raw:process.raw,uncapped_raw:detail.uncapped_raw,funnel_renewals_excluded:true,category_scores:detail.category_scores,score_ledger,processPoints,resultPoints:eligible?resultPoints:null,automatic_total:eligible?automaticTotal:null,system_total:eligible?systemTotal:null,final_score:review?.final_score??null,total:eligible?total:null,grade:eligible?grade?.grade||null:null,salary_factor:eligible?grade?.factor??null:null,eligible,inactive:user.active===0,missing_reason:!eligible?'不参与绩效':!quarterly?`缺少 ${q} 合同额目标`:null,quarterly_target:quarterly,monthly_target:monthlyTarget,actual,achievement,adjustment:review?.adjustment??null,adjustment_limited:review?.adjustment>p.cap,calculation_rules:Object.fromEntries(Object.keys(performanceDefaults).map(k=>[k,p[k]])),grade_rules_snapshot:p.grades,reason:review?.reason||'',review_meta,status:'draft',updated_at:now(),consecutive_d:!!(eligible&&grade?.grade==='D'&&prev&&JSON.parse(prev.snapshot).grade==='D'),evidence:{contracts,meetings:evidenceOf('meeting'),visits:evidenceOf('visit'),opportunities:evidenceOf('funnel'),quotes:evidenceOf('quote')}};
 }
 
 function correctionAccess(db,contractId,context){

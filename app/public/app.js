@@ -1,3 +1,4 @@
+import {installCommissionLedger} from './modules/commission-ledger.js';
 import {installCatalogController,mountCatalogFields,collectItemAllocations} from './modules/product-catalog.js';
 import {createSalesMapController} from './modules/sales-map.js';
 import {mountAddressEditor,mapConfigForm} from './modules/sales-map-address.js';
@@ -118,6 +119,7 @@ const toast = (msg, error = false) => {
   toastTimer = setTimeout(() => el.classList.remove("visible"), 4500);
 };
 
+installCommissionLedger(()=>S,{api,getP,content,reload,openHtml,toast});
 installCatalogController(()=>S,{api,reload,openHtml,toast});const minutesController=createMinutesController({getS:()=>S,getP,openHtml,content,reload,toast});
 async function showExpenses(contractId){expenseData=await api('/contracts/'+contractId+'/expenses');openHtml(expenseWorkspace(S,expenseData),true);}
 async function showRecycle(filters={}){recycleFilters=filters;const query=new URLSearchParams(Object.entries(filters).filter(([,v])=>v!==''&&v!=null));const data=await api('/records/recycle?'+query);openHtml(recycleWorkspace(S,data),true);mountRecycleWorkspace(dialog.querySelector('.recycle-workspace'),{search:showRecycle,preview:showRecyclePreview,onError:e=>toast(e.message,true)});}
@@ -814,7 +816,7 @@ document.addEventListener("click", async (e) => {
       const oppIds = new Set(ownOpp.map((o) => o.id));
       const rows =
         kind === "新增漏斗"
-          ? ownOpp.filter((o) => o.created_at.startsWith(S.period))
+          ? ownOpp.filter((o) => o.created_at.startsWith(S.period) && o.sale_type !== "续费")
           : kind === "对客报价"
             ? S.quotes.filter(
                 (q) => q.user_id === u.id && q.created_at.startsWith(S.period),

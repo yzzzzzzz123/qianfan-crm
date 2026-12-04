@@ -22,7 +22,7 @@ const credits=(f,amount,expense=0)=>({product_id:f.id('sparnow-credits'),name:'�
 const delivery=(f,amount,expense=0)=>({product_id:f.id('sparnow-delivery'),name:'生图实施服务',kind:'实施',amount,business_expense:expense});
 
 test('目录升级不猜改历史归属；关键词推荐允许歧义、不能匹配泛称积分',async t=>{
- const f=await setup(t);assert.equal(one(f.db,'SELECT MAX(version) v FROM schema_version').v,41);
+ const f=await setup(t);assert.equal(one(f.db,'SELECT MAX(version) v FROM schema_version').v,42);
  assert.equal(one(f.db,'SELECT COUNT(*) n FROM contract_items WHERE product_id IS NOT NULL').n,0);
  const catalog=(await f.request('/products',{actor:f.sales})).body.products;
  assert.equal(productMatches(catalog,'积分包').length,0);assert.equal(productMatches(catalog,'SPARNOW 积分包 100万积分')[0].code,'sparnow-credits');

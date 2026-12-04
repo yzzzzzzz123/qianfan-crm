@@ -1,4 +1,5 @@
 import {decorateCatalogReceipts} from '../product-receipts.mjs';
+import {applyCommissionMarginReviews} from '../commission-margin-ledger.mjs';
 import {all,one} from '../database.mjs';
 import {today} from '../domain.mjs';
 import {effectiveContractFinancials} from '../contract-financials.mjs';
@@ -105,5 +106,5 @@ export function receiptMarginLedger(db,month){
     }
     for(const p of undated.filter(p=>p.created_at?.startsWith(month)))rows.push({payment_id:p.id,contract_id:c.id,contract_no:c.contract_no,contract_name:c.name,sales_id:c.owner_id,sign_date:c.sign_date,terminated_at:c.terminated_at,date:null,amount:p.amount,product_amount:null,service_received:null,product_gross_margin:null,service_gross_margin:null,gross_margin:null,items:[],allocation_valid:false,diagnostics:[{code:'receipt_date_missing',message:missingDate}],issues:[missingDate]});
   }
-  return decorateCatalogReceipts(db,{rows:rows.sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.payment_id-b.payment_id),claims:inputs.claims,basis:inputs.basis});
+  return applyCommissionMarginReviews(db,decorateCatalogReceipts(db,{rows:rows.sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.payment_id-b.payment_id),claims:inputs.claims,basis:inputs.basis}),month);
 }

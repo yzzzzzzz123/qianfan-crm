@@ -4,6 +4,7 @@ import {fixture} from './helpers/fixture.mjs';
 import {one,run} from '../server/database.mjs';
 import {businessDate,processLedger} from '../server/performance-ledger.mjs';
 import {performanceFor} from '../server/modules/incentives.mjs';
+import {renderPage,formContent} from '../public/views.js';
 
 const month='2025-10';
 const rules=f=>JSON.parse(one(f.db,"SELECT value FROM settings WHERE key='rules'").value);
@@ -27,6 +28,50 @@ test('北京时间月份统一：UTC月末创建归入次月，纯日期历史�
   const opps=[{id:1,owner_id:2,amount:10000000,created_at:'2025-10-31T18:30:00Z'}],quotes=[{id:1,user_id:2,opportunity_id:1,created_at:'2025-10-31T18:30:00Z'}],events=[{id:1,activity_id:1,opportunity_id:1,user_id:2,credited_user_id:2,activity_date:'2025-11-01',activity_type:'对客报价'}];
   const oct=processLedger(opps,events,quotes,2,'2025-10'),nov=processLedger(opps,events,quotes,2,'2025-11');
   assert.equal(oct.process.raw,0);assert.equal(nov.process.funnelCount,1);assert.equal(nov.process.quote,1);assert.equal(nov.score_ledger.filter(x=>x.category==='quote'&&x.counted).length,1);
+});
+
+test('续费商机在所有金额档位均不计新增漏斗分，其他销售类型和续费跟进行为仍按各自规则计分',()=>{
+  const amounts=[979999,980000,5000000,5000001];
+  const renewals=amounts.map((amount,i)=>({id:i+1,owner_id:2,amount,initial_amount:amount,created_at:'2025-10-01',sale_type:'续费',creation_attribution:'unverified'}));
+  const others=['新签自建','新签分发','增购'].map((sale_type,i)=>({id:10+i,owner_id:2,amount:90000000,initial_amount:[979999,980000,5000001][i],created_at:'2025-10-01',sale_type,name:'客户口头提过续费，但本商机为新签或增购'}));
+  const events=[{id:1,opportunity_id:1,user_id:2,activity_type:'现场拜访',activity_date:'2025-10-02'}];
+  const quotes=[{id:1,opportunity_id:1,user_id:2,amount:10000,created_at:'2025-10-02'}];
+  const policy={funnel_low:4,funnel_mid:5,funnel_high:6};
+  const result=processLedger([...renewals,...others],events,quotes,2,month,policy);
+  assert.equal(result.process.funnelCount,3);
+  assert.deepEqual(result.category_scores.find(c=>c.key==='funnel'),{key:'funnel',label:'新增商机',count:3,record_count:7,rate:null,points:15});
+  for(const row of result.score_ledger.filter(x=>x.sale_type==='续费')){
+    assert.equal(row.points,0);assert.equal(row.counted,false);assert.equal(row.attribution_unverified,false);assert.match(row.reason,/续费商机不计入新增漏斗绩效分/);
+  }
+  assert.equal(result.process.visit,1);assert.equal(result.process.quote,1);assert.equal(result.process.raw,16.5);
+  const renewalOnly=processLedger(renewals,[],[],2,month,policy);
+  assert.equal(renewalOnly.process.raw,0);assert.equal(renewalOnly.process.funnelCount,0);
+});
+
+test('修改销售类型同步重算未锁绩效，续费零分依据对管理者与销售一致，已确认快照保留原评分',async t=>{
+  const f=await setup(t);
+  run(f.db,"UPDATE opportunities SET owner_id=2,created_at='2025-10-02T00:00:00Z',sale_type='新签自建',initial_amount=2000000 WHERE id=1");
+  const before=performance(f),beforeEntry=before.score_ledger.find(x=>x.kind==='opportunity'&&x.source_id===1);
+  assert.equal(beforeEntry.points,2);assert.equal(beforeEntry.counted,true);
+  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'续费'}})).status,200);
+  for(const actor of [f.admin,f.sales]){
+    const state=(await f.request('/state?month='+month,{actor})).body,p=state.performance.find(x=>x.user_id===2),row=p.score_ledger.find(x=>x.kind==='opportunity'&&x.source_id===1);
+    assert.equal(row.counted,false);assert.equal(row.points,0);assert.equal(row.sale_type,'续费');assert.match(row.reason,/续费/);
+    assert.equal(p.process.funnelCount,before.process.funnelCount-1);assert.equal(p.uncapped_raw,before.uncapped_raw-2);
+    assert.equal(p.actual,before.actual);assert.equal(p.resultPoints,before.resultPoints);assert.equal(p.funnel_renewals_excluded,true);
+    assert.match(renderPage(state,{view:'performance'}),/续费商机不计入新增漏斗绩效分/);
+    if(actor===f.admin)assert.match(formContent(state,'performance-rules'),/销售类型为“续费”的商机不计入新增漏斗绩效分/);
+  }
+  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'增购'}})).status,200);
+  assert.equal(performance(f).process.raw,before.process.raw);
+  assert.equal((await f.request('/performance/review',{actor:f.admin,method:'POST',body:{user_id:2,month,status:'confirmed'}})).status,200);
+  const frozen=one(f.db,'SELECT snapshot FROM performance_reviews WHERE user_id=2 AND month=?',month).snapshot;
+  assert.equal(JSON.parse(frozen).funnel_renewals_excluded,true);
+  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'续费'}})).status,200);
+  assert.equal(one(f.db,'SELECT snapshot FROM performance_reviews WHERE user_id=2 AND month=?',month).snapshot,frozen);
+  assert.equal(performance(f).process.raw,before.process.raw);
+  assert.equal(performance(f).score_ledger.find(x=>x.kind==='opportunity'&&x.source_id===1).sale_type,'增购');
+  assert.equal(performanceFor(f.db,rules(f),one(f.db,'SELECT * FROM users WHERE id=2'),month,{recalculate:true}).uncapped_raw,before.uncapped_raw-2);
 });
 
 test('报价依据和计分同源：同日事件保留不计分说明，同日多份报价保留记录且只计最后一版',()=>{

@@ -28,7 +28,7 @@ export function formSettings(S, type, id, options) {
       number('process_weight','过程权重（%）')+number('result_weight','合同额结果权重（%）')+number('cap','过程原始分上限',0.01)+
       `<p class="wide field-help">过程折算分 = 原始分 ÷ 上限 × 过程权重。降低上限后，未确认的手动过程分按新上限封顶，原设置值保留。</p>`+
       number('meeting','线上会议（分／次）')+number('visit','现场拜访（分／次）')+number('quote','对客报价（分／次）')+
-      `<h3 class="wide">新增漏斗计分</h3>`+number('funnel_low','低于 9,800 元（分／条）')+number('funnel_mid','9,800–50,000 元（分／条）')+number('funnel_high','高于 50,000 元（分／条）'),type,id,'保存绩效规则');
+      `<h3 class="wide">新增漏斗计分</h3><p class="wide field-help">销售类型为“续费”的商机不计入新增漏斗绩效分；其他类型仍按初始金额分档。</p>`+number('funnel_low','低于 9,800 元（分／条）')+number('funnel_mid','9,800–50,000 元（分／条）')+number('funnel_high','高于 50,000 元（分／条）'),type,id,'保存绩效规则');
   }
   if(type==='customer-levels')return formShell('客户等级选项','每行一个手动标签；历史标签继续保留，可维护为新的选项。',textarea('levels','可选等级',S.rules.customer_levels.join('\n'),true),type,id,'保存等级选项');
   if(type==='document-templates') {

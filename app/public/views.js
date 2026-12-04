@@ -78,7 +78,7 @@ export function pageHeader(S, P) {
   if(S.actor.role==='admin'&&page==='contracts')buttons=button('维护公司模板','document-templates','','secondary','edit')+buttons;
   if(['customers','contracts','performance'].includes(page))buttons=button('导出台账','export','','secondary','download')+buttons;
   if(page==='sales-map')buttons=(S.actor.role==='admin'?button('地图服务配置','sales-map-config','','secondary','settings'):'')+button('新建客户','new-customer','','primary','plus');
-  if(page==='commissions')buttons=button('导出','commission-export-choose','','secondary','download')+buttons;
+  if(page==='commissions')buttons=(/^\d{4}-\d{2}$/.test(S.commission.period)?button(S.actor.role==='admin'?'导出本月全部明细':'导出本月个人明细','commission-ledger-export','','primary','download'):'')+button('其他导出','commission-export-choose','','secondary','download')+buttons;
   const d = new Date(S.today + "T12:00:00+08:00");
   const date = d.toLocaleDateString("zh-CN", {
     month: "long",

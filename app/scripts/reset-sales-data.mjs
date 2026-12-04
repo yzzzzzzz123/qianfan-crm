@@ -12,7 +12,7 @@ import {createHash,randomUUID} from 'node:crypto';
 //   --deployment local --apply --expect customers=N,opportunities=N,contracts=N,payments=N
 const appRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const projectRoot=path.dirname(appRoot);
-const removeTables=['refund_item_allocations','payment_item_allocations','product_rule_changes','payment_refunds','receipt_verifications','business_tasks','win_report_deliveries','win_report_events','commission_lines','commission_batches','record_recycle_bin','payment_plan_links','contract_exit_requests','contract_attachment_analyses','payments','contract_expenses','contract_items','contracts','activity_events','activities','quotes','stage_history','opportunities'];
+const removeTables=['commission_margin_reviews','refund_item_allocations','payment_item_allocations','product_rule_changes','payment_refunds','receipt_verifications','business_tasks','win_report_deliveries','win_report_events','commission_lines','commission_batches','record_recycle_bin','payment_plan_links','contract_exit_requests','contract_attachment_analyses','payments','contract_expenses','contract_items','contracts','activity_events','activities','quotes','stage_history','opportunities'];
 const entities={opportunity:'opportunities',activity:'activities',quote:'quotes',contract:'contracts',contract_archive:'contracts',contract_item:'contract_items',payment:'payments',payment_receive:'payments',payment_allocation:'payments',payment_checkpoint:'payments',attachment:'attachments',contract_attachment:'attachments',commission:'commission_batches',commission_confirm:'commission_batches',commission_pay:'commission_batches'};
 const attachmentEntities=new Set(['opportunity','activity','quote','contract','contract_item','payment','commission']);
 const resetMark='[本地销售数据已清理]';
@@ -67,6 +67,7 @@ function referencesDeleted(value,ids){
 function plan(db){
  integrity(db);
  if(rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='commission_month_closures'").length)check(Number(scalar(db,'SELECT COUNT(*) FROM commission_month_closures'))===0,'存在已封账提成，须保留月度封账与原业务依据，停止销售数据清理');
+ if(rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='commission_margin_reviews'").length)check(Number(scalar(db,'SELECT COUNT(*) FROM commission_margin_reviews'))===0,'已有毛利核定历史，须保留核定与提成依据，停止销售数据清理');
  if(rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='product_rule_changes'").length)check(Number(scalar(db,'SELECT COUNT(*) FROM product_rule_changes'))===0,'已有产品规则确认历史，须保留归类与计提依据，停止销售数据清理');
  const tables=allTables(db),set=new Set(tables);
  for(const name of [...removeTables,'customers','contacts','customer_collaborators','customer_profiles','users','sessions','settings','audit','source_records','mutations','ai_import_batches','ai_uploads','minutes_records','minutes_artifacts','workspace_revision'])check(set.has(name),'缺少预期业务表：'+name);

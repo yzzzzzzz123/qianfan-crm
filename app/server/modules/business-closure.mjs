@@ -1,4 +1,5 @@
 import {hasCatalog,catalogRefundSnapshot,refundAllocations} from '../product-receipts.mjs';
+import {hasMonthMarginReview} from '../commission-margin-ledger.mjs';
 import {all,one,run} from '../database.mjs';
 import {assert,cents,text,validDate,today,now} from '../domain.mjs';
 import {assertContractDataAccess} from '../contract-access.mjs';
@@ -31,13 +32,14 @@ export function applyRefundCommissions(db,rows,month,actor,recalculate) {
     WHERE r.voided_at IS NULL AND r.refund_date LIKE ? AND c.retired_at IS NULL ORDER BY r.id`,month+'-%');
   for(const refund of refunds){
     let snapshot=JSON.parse(refund.commission_snapshot);
-    if(snapshot.some(s=>s.amount===null)||hasCatalog(db,refund.contract_id))snapshot=recalculate(refund);
+    const sourceMonth=one(db,'SELECT pay_date FROM payments WHERE id=?',refund.receipt_id)?.pay_date?.slice(0,7);
+    if(snapshot.some(s=>s.amount===null)||hasCatalog(db,refund.contract_id)||sourceMonth&&hasMonthMarginReview(db,sourceMonth))snapshot=recalculate(refund);
     for(const adjustment of snapshot){
       if(actor.role!=='admin'&&!(actor.role==='sales'&&actor.id===adjustment.sales_id&&adjustment.kind==='personal'))continue;
       let row=rows.find(p=>p.sales_id===adjustment.sales_id&&p.kind===adjustment.kind);
       if(!row){row={sales_id:adjustment.sales_id,name:adjustment.name,kind:adjustment.kind,period:month,realtime:true,scheme:'sales-receipt-margin-v2',refund_only:true,calculation_scope:adjustment.kind==='management'?'monthly-team-receipt-margin':'monthly-policy-only',total:0,estimated_total:0,calculated_total:0,lines:[],components:[],contract_issues:[],notices:[],issues:[]};rows.push(row);}
       const value=adjustment.amount;
-      row.lines.push({contract_id:refund.contract_id,contract_name:refund.contract_name,payment_id:refund.receipt_id,refund_id:refund.id,
+      row.lines.push({contract_id:refund.contract_id,contract_name:refund.contract_name,owner_id:refund.owner_id,payment_id:refund.receipt_id,refund_id:refund.id,
         component:'refund',product:'退款冲减',base:-refund.amount,rate:value==null?null:Math.abs(value)/refund.amount,amount:value,entitlement:value,known:value!==null,amount_pending:value===null,source_period:adjustment.source_period});
       if(value===null){
         row.partial=true;row.amount_pending=true;

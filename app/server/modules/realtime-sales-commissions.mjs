@@ -44,7 +44,7 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
       for(const claim of claims){issue(contract,'receipt_source_claim',claim.reason);unresolvedLine(contract,'unknown',claim.reason);productIncomplete=true;serviceIncomplete=true;}
       for(const receipt of actual){
         const {items,diagnostics:ledgerDiagnostics,...proof}=receipt;evidence.push(proof);
-        const diagnostics=ledgerDiagnostics.filter(i=>i.code!=='team_service_margin_missing');
+        const diagnostics=ledgerDiagnostics.filter(i=>i.code!=='team_service_margin_missing'&&i.affects_personal!==false);
         for(const diagnostic of diagnostics)issue(contract,diagnostic.code,diagnostic.message,{...receiptDiagnosticDetails(receipt,diagnostic,contract.sign_date),pending:diagnostic.pending??true});
         if(receipt.source_basis)issue(contract,'source_split','合同明细尚待补齐，当前仅按已核验来源暂算');
         const append=(component,base,rows)=>{
@@ -54,9 +54,9 @@ export function realtimeSalesCommissionPreviews(db,rules,actor,month,performance
           (component==='product'?productBases:serviceBases).push(...result);
         };
         if(!receipt.allocation_valid){unresolvedLine(contract,'unknown',diagnostics.map(i=>i.message).join('；')||'本笔到账依据待补齐');productIncomplete=true;serviceIncomplete=true;continue;}
-        if(receipt.catalog_lines){
-          for(const i of receipt.catalog_lines.filter(i=>i.received>0)){
-            const row={...i,id:i.item_id,contract_id:contract.id,contract_name:contract.name,owner_id:user.id,payment_id:receipt.payment_id};
+        if(receipt.review_lines||receipt.catalog_lines){
+          for(const i of (receipt.review_lines||receipt.catalog_lines).filter(i=>i.received>0)){
+            const row={...i,id:i.item_id,contract_id:contract.id,contract_name:contract.name,owner_id:user.id,payment_id:receipt.payment_id,provisional:!!receipt.source_basis||i.margin_review?.stale&&i.commission_mode!=='fixed'&&i.kind==='标品'};
             if(i.commission_mode==='fixed'){fixedBases.push({...row,base:i.received});continue;}
             if(i.kind==='标品'){
               if(i.gross_margin==null){unresolvedLine(contract,'product','产品回款毛利依据待补齐');productIncomplete=true;}

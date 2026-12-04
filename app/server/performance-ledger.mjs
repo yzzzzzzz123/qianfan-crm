@@ -49,8 +49,9 @@ export function processLedger(opportunities,activities,quotes,userId,month,setti
     const date=businessDate(o.created_at),credited=o.created_owner_id??o.owner_id;
     if(credited!==userId||!date.startsWith(month))continue;
     const amount=o.initial_amount??o.amount;
-    const points=amount<980000?policy.funnel_low:amount<=5000000?policy.funnel_mid:policy.funnel_high;
-    ledger.push({...base(o),kind:'opportunity',source_id:o.id,category:'funnel',title:o.name||'新增商机',date,amount,counted:true,points,credited_user_id:credited,recorded_user_id:o.created_by||null,reason:o.creation_attribution==='unverified'?'按当前归属计入，历史新增归属待核对':'按新增商机初始金额计分',attribution_unverified:o.creation_attribution==='unverified'});
+    const renewal=o.sale_type==='续费';
+    const points=renewal?0:amount<980000?policy.funnel_low:amount<=5000000?policy.funnel_mid:policy.funnel_high;
+    ledger.push({...base(o),kind:'opportunity',source_id:o.id,category:'funnel',title:o.name||'新增商机',date,amount,sale_type:o.sale_type||null,counted:!renewal,points,credited_user_id:credited,recorded_user_id:o.created_by||null,reason:renewal?'续费商机不计入新增漏斗绩效分':o.creation_attribution==='unverified'?'按当前归属计入，历史新增归属待核对':'按新增商机初始金额计分',attribution_unverified:!renewal&&o.creation_attribution==='unverified'});
   }
   const category_scores=categories.map(([key,label])=>{
     const rows=ledger.filter(x=>x.category===key),scored=rows.filter(x=>x.counted);
