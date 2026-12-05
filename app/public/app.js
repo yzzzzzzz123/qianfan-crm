@@ -119,7 +119,7 @@ const toast = (msg, error = false) => {
   toastTimer = setTimeout(() => el.classList.remove("visible"), 4500);
 };
 
-installCommissionLedger(()=>S,{api,getP,content,reload,openHtml,toast});
+const commissionLedger=installCommissionLedger(()=>S,{api,getP,content,reload,openHtml,toast});
 installCatalogController(()=>S,{api,reload,openHtml,toast});const minutesController=createMinutesController({getS:()=>S,getP,openHtml,content,reload,toast});
 async function showExpenses(contractId){expenseData=await api('/contracts/'+contractId+'/expenses');openHtml(expenseWorkspace(S,expenseData),true);}
 async function showRecycle(filters={}){recycleFilters=filters;const query=new URLSearchParams(Object.entries(filters).filter(([,v])=>v!==''&&v!=null));const data=await api('/records/recycle?'+query);openHtml(recycleWorkspace(S,data),true);mountRecycleWorkspace(dialog.querySelector('.recycle-workspace'),{search:showRecycle,preview:showRecyclePreview,onError:e=>toast(e.message,true)});}
@@ -137,6 +137,7 @@ function content() {
   void minutesController.mountFilters();
   if(current==='intake')restoreIntakeUpload();
   livePresence.mount();
+  commissionLedger.mount();
   document.title = `千帆 CRM · ${pages[current][0]}`;
 }
 function render() {
@@ -155,7 +156,7 @@ async function reload({background=false}={}) {
   if(month)query.set('month',month);
   if(commissionPeriod)query.set('commissionPeriod',commissionPeriod);
   const state=await api('/state'+(query.size?'?'+query:''));
-  if(request!==stateRequest||current!==page||background&&isSearchComposing())return false;
+  if(request!==stateRequest||current!==page||background&&(isSearchComposing()||dialog.open||current==='commissions'&&getP().commissionView==='details'))return false;
   S=state;
   for(const [id,actorId] of profileRequests){
     if(S.actor.id!==actorId){profileRequests.delete(id);continue;}
@@ -177,7 +178,7 @@ const commissionDetailKey=detail=>{
 };
 async function refreshRealtimeCommissions(manual=false){
   if(commissionRefreshing||!S||current!=='commissions'||document.hidden||dialog.open||panel)return;
-  if(!manual&&(document.activeElement?.matches('input,select,textarea')||document.querySelector('.commission-live [aria-expanded="true"]')))return;
+  if(!manual&&(getP().commissionView==='details'||document.activeElement?.matches('input,select,textarea')||document.querySelector('.commission-live [aria-expanded="true"]')))return;
   commissionRefreshing=true;
   const actor=S.actor.id,period=S.commission.period,scrollY=window.scrollY;
   const opened=new Map([...document.querySelectorAll('.commission-live details')].map(detail=>[commissionDetailKey(detail),detail.open]));

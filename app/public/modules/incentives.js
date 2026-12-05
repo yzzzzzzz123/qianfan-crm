@@ -155,7 +155,7 @@ function commissionMetric(rows, completeNote) {
 }
 
 export function commissions(S,P={}) {
-  if(P.commissionView==='details'&&/^\d{4}-\d{2}$/.test(S.commission.period))return `${commissionViewSwitch(P)}<section class="panel commission-toolbar">${sectionHead('月度提成明细','管理员核定仅作用于当月本笔回款，原合同毛利与历史封账保留。')}<div class="filterbar commission-filters">${periodControl(S,S.commission)}</div></section>${commissionLedgerView(S,P)}`;
+  if(P.commissionView==='details'&&/^\d{4}-\d{2}$/.test(S.commission.period))return `${commissionViewSwitch(P)}<section class="panel commission-toolbar">${sectionHead('月度提成明细','管理员核定仅作用于当月本笔回款，原合同毛利与历史封账保留。点击“刷新明细”获取最新数据。')}<div class="filterbar commission-filters">${periodControl(S,S.commission)}</div></section>${commissionLedgerView(S,P)}`;
   const data=S.commission,rule=S.rules.commission||{},previews=data.realtime_previews||data.previews||[],policy=rule.sales_policy||previews.find(p=>p.policy)?.policy;
   const rows=selectCommissionRows(S,P),management=rows.filter(p=>p.kind==='management'),personal=rows.filter(p=>p.kind==='personal');
   const admin=S.actor.role==='admin',hasClosed=rows.some(r=>r.month_closure);
