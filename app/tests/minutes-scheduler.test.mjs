@@ -19,7 +19,7 @@ async function context(t,options={}){
     async artifacts(id){upstream.calls.push({kind:'artifacts',source:s.id,id});return upstream.artifacts(id);},
     async audio(){return {state:'unavailable',reason:'源未提供录音'};},
   });
-  const settings={enabled:true,deployment:'production',clientFactory,...options};
+  const settings={enabled:true,deployment:'production',clientFactory,personalClientFactory:grant=>clientFactory({id:grant.authorizationKey}),...options};
   let service=createMinutesService(db,settings);
   t.after(async()=>{await service.shutdown();db.close();});
   const add=(member=2,extra={})=>{const id=randomUUID();run(db,"INSERT INTO minutes_sources(id,member_id,corp_id,user_id,account_name,corp_name,credential_key,connection_state,collect_from,created_at) VALUES(?,?,?,?,?,?,?,'connected',?,?)",id,member,'dingIsolated'+member,'account'+member,'隔离账号'+member,'隔离组织',randomUUID(),extra.collect_from||'2026-10-01T00:00:00.000Z',new Date(at-day).toISOString());return id;};
@@ -112,6 +112,87 @@ test('停止或换绑发生在接口返回期间时拒绝保存，定时任务�
   const f=await context(t),id=f.add();let release;f.upstream.hold=new Promise(r=>release=r);f.upstream.items=[f.item()];
   const pending=f.service.scheduledSync();await new Promise(r=>setImmediate(r));run(f.db,'UPDATE minutes_sources SET credential_key=? WHERE id=?',randomUUID(),id);release();await pending;
   assert.equal(one(f.db,'SELECT COUNT(*) n FROM minutes_records').n,0);assert.equal(one(f.db,'SELECT status FROM minutes_sync_runs').status,'failed');
+});
+
+test('个人来源无历史完成凭证时自动增量仍按连接边界补发现，分页可重启且只读取新正文',async t=>{
+  const f=await context(t),floor=new Date(at-30*day).toISOString(),id=f.add(2,{collect_from:floor});
+  run(f.db,"UPDATE minutes_sources SET provider='personal_mcp',corp_id=NULL,user_id=NULL,synced_until=? WHERE id=?",new Date(at-minute).toISOString(),id);
+  const before=f.item('outside-consent',at-31*day),old=f.item('old',at-20*day),other=f.item('second',at-23*day);
+  const late=f.item('visible-tomorrow',at-25*day),ordinary=f.item('recent'),newer=f.item('recent-tomorrow',at+day);
+  let visible=false;
+  f.upstream.respond=q=>{
+    if(q.from!==floor)return {items:[visible?newer:ordinary],next:null};
+    return q.cursor?{items:[other,...(visible?[late,late]:[])],next:null}:{items:[old,before],next:'second-page'};
+  };
+  const incremental=()=>f.service.sync(f.actor(2),id,{automatic:true});
+  await incremental();
+  assert.deepEqual(all(f.db,'SELECT external_id FROM minutes_records ORDER BY external_id').map(r=>r.external_id),['old','recent']);
+  const firstScan=f.upstream.calls.find(c=>c.kind==='list'&&c.from===floor);
+  await f.restart();t.mock.timers.tick(5*minute);await incremental();
+  const secondScan=f.upstream.calls.filter(c=>c.kind==='list'&&c.from===floor).at(-1);
+  assert.equal(secondScan.cursor,'second-page');assert.equal(secondScan.to,firstScan.to);
+  assert.equal(one(f.db,'SELECT COUNT(*) n FROM minutes_records').n,3);
+  const countScans=()=>f.upstream.calls.filter(c=>c.kind==='list'&&c.from===floor).length;
+  await f.service.sync(f.actor(2),id);t.mock.timers.tick(5*minute);await incremental();
+  assert.equal(countScans(),2);
+  assert.deepEqual(all(f.db,'SELECT DISTINCT mode FROM minutes_sync_runs').map(r=>r.mode),['incremental']);
+  assert.equal(one(f.db,"SELECT COUNT(*) n FROM audit WHERE action='个人听记旧范围对账完成'").n,1);
+  visible=true;t.mock.timers.tick(day);await incremental();t.mock.timers.tick(5*minute);await incremental();
+  assert.equal(countScans(),4);
+  assert.ok(one(f.db,'SELECT id FROM minutes_records WHERE external_id=?',newer.uuid));
+  assert.ok(one(f.db,'SELECT id FROM minutes_records WHERE external_id=?',late.uuid));
+  for(const item of [old,other,late])assert.equal(f.upstream.calls.filter(c=>c.kind==='artifacts'&&c.id===item.uuid).length,1);
+  assert.equal(f.upstream.calls.some(c=>c.kind==='artifacts'&&c.id===before.uuid),false);
+  assert.ok(f.upstream.calls.filter(c=>c.kind==='list').every(c=>c.from&&c.from>=floor));
+});
+
+test('新授权的个人来源首次调度自行做全历史，分页失败从原窗口恢复，随后才转增量',async t=>{
+  const f=await context(t),id=f.add(2,{collect_from:new Date(at-minute).toISOString()});
+  run(f.db,"UPDATE minutes_sources SET provider='personal_mcp',corp_id=NULL,user_id=NULL WHERE id=?",id);
+  let outage=true;
+  f.upstream.respond=q=>{
+    if(q.cursor&&outage)throw new Error('test page temporarily unavailable');
+    if(q.cursor)return {items:[f.item('historical-2',at-40*day)],next:null};
+    return {items:[f.item('historical-1',at-35*day)],next:'page-two'};
+  };
+  assert.equal((await f.service.scheduledSync()).status,'failed');
+  const first=one(f.db,'SELECT * FROM minutes_sync_runs');
+  assert.equal(first.mode,'history');assert.equal(first.cursor,'page-two');
+  assert.equal(first.from_time,'1970-01-01T00:00:00.000Z');
+  await f.restart();outage=false;t.mock.timers.tick(5*minute);
+  const before=f.upstream.calls.length;
+  assert.equal((await f.service.scheduledSync()).status,'success');
+  const continued=f.upstream.calls.slice(before).find(c=>c.kind==='list');
+  assert.equal(continued.from,null);assert.equal(continued.to,first.to_time);assert.equal(continued.cursor,'page-two');
+  assert.equal(one(f.db,'SELECT COUNT(*) n FROM minutes_records').n,2);
+  f.upstream.respond=()=>({items:[],next:null});t.mock.timers.tick(5*minute);
+  await f.service.scheduledSync();assert.equal(one(f.db,'SELECT mode FROM minutes_sync_runs ORDER BY rowid DESC LIMIT 1').mode,'incremental');
+});
+
+test('个人全历史授权可补发现连接前记录；旧分页故障不会停止增量，过期后自动重读',async t=>{
+  const f=await context(t),floor=new Date(at-2*day).toISOString(),id=f.add(2,{collect_from:floor});
+  run(f.db,"UPDATE minutes_sources SET provider='personal_mcp',corp_id=NULL,user_id=NULL,synced_until=? WHERE id=?",new Date(at-minute).toISOString(),id);
+  run(f.db,"INSERT INTO minutes_sync_runs(id,source_id,mode,status,from_time,to_time,created_at,finished_at) VALUES(?,?,'history','success',?,?,?,?)",randomUUID(),id,'1970-01-01T00:00:00.000Z',floor,floor,floor);
+  const old=f.item('before-connect',at-50*day),later=f.item('another-before-connect',at-55*day);
+  let expired=true;
+  f.upstream.respond=q=>{
+    if(q.from)return {items:[f.item('current',Date.now()-1)],next:null};
+    if(q.cursor==='old-cursor'&&expired)throw new Error('test cursor expired');
+    if(q.cursor)return {items:[later],next:null};
+    return {items:[old],next:expired?'old-cursor':'new-cursor'};
+  };
+  await f.service.scheduledSync();
+  for(const delta of [5,5,10,5]){
+    t.mock.timers.tick(delta*minute);
+    if(delta===10)expired=false;
+    assert.equal((await f.service.scheduledSync()).status,'success');
+    assert.equal(one(f.db,'SELECT synced_until FROM minutes_sources WHERE id=?',id).synced_until,new Date().toISOString());
+  }
+  assert.deepEqual(f.upstream.calls.filter(c=>c.kind==='list'&&c.from===null).map(c=>c.cursor),[null,'old-cursor','old-cursor',null,'new-cursor']);
+  assert.equal(f.upstream.calls.filter(c=>c.kind==='artifacts'&&c.id===old.uuid).length,1);
+  assert.ok(one(f.db,'SELECT id FROM minutes_records WHERE external_id=?',later.uuid));
+  assert.equal(one(f.db,"SELECT COUNT(*) n FROM audit WHERE action='个人听记旧范围对账完成'").n,1);
+  assert.equal(one(f.db,"SELECT COUNT(*) n FROM audit WHERE action='个人听记旧范围对账待重试'").n,1);
 });
 
 test('近期核对覆盖周末延迟内容及长时间停机缺口，保持首次连接时间边界',()=>{

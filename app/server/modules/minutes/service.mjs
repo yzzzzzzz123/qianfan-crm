@@ -13,9 +13,12 @@ import {recognizeMinutes} from './recognition.mjs';
 import {speakerPending} from './speaker.mjs';
 import {qualityInput,analyzeQuality,createQualityComplete} from './quality.mjs';
 import {createPersonalMinutesClient} from './personal-client.mjs';
+import {reconcilePersonalMinutes} from './personal-reconciliation.mjs';
 import {loadPersonalTokens} from './personal-oauth.mjs';
 import {minutesContentState,retryableCore,coreStateSql,minutesPageSize,minutesPageNumber} from './state.mjs';
 import {syncMinutesFollowup} from './followup.mjs';
+
+const ownCursorPrefix='qf-dws-mine:';
 
 export function createMinutesService(db,{binary=process.env.CRM_MINUTES_BINARY||path.resolve('../.private/tools/dws',process.platform==='win32'?'dws.exe':'dws'),credentialRoot=process.env.CRM_MINUTES_CREDENTIAL_ROOT||path.resolve('../.private/minutes-accounts'),corpId=process.env.DINGTALK_CORP_ID,clientFactory,personalClientFactory=createPersonalMinutesClient,readPersonalTokens=loadPersonalTokens,beginDeviceFlow,resolveEmployeeIdentity,readSavedIdentity=readSavedMinutesIdentity,readSavedProfiles=readSavedMinutesProfiles,enabled=existsSync(binary),deployment='local',fetchImpl=fetch,activityTags={},qualityComplete=createQualityComplete()}={}) {
   assert(path.isAbsolute(binary)&&path.isAbsolute(credentialRoot),'听记连接器与凭据目录必须使用绝对路径',503);
@@ -32,7 +35,14 @@ export function createMinutesService(db,{binary=process.env.CRM_MINUTES_BINARY||
   function credential(key){assert(/^[a-f0-9-]{36}$/.test(key),'听记凭据目录无效',503);return path.join(credentialRoot,key);}
   function source(actor,id,{own=false,connected=false,read=false}={}){const a=current(actor),row=one(db,'SELECT * FROM minutes_sources WHERE id=?',id);assert(row&&(a.role==='admin'&&!own||row.member_id===a.id),'听记账号不存在或不可访问',404);assert(read&&a.role==='admin'||one(db,'SELECT id FROM users WHERE id=? AND active=1 AND business_member=1 AND developer_admin=0',row.member_id),'听记账号归属成员已停用，仅可由管理员查阅已有档案',403);if(connected)assert(row.connection_state==='connected','听记连接已停止，请本人重新授权',409);return row;}
   const personal=(key,memberId)=>personalClientFactory({credentialDir:credential(key),memberId,authorizationKey:key});
-  const client=s=>s.provider==='personal_mcp'?personal(s.credential_key,s.member_id):clientFactory({...s,corpId:s.corp_id,userId:s.user_id,profile:s.corp_id+':'+s.user_id,credentialDir:credential(s.credential_key)});
+  function dwsOwnOnly(memberId){
+    const setting=one(db,'SELECT value FROM settings WHERE key=?','minutes_dws_own_only:'+memberId);
+    if(!setting)return false;
+    assert(setting.value==='true'||setting.value==='false','成员的企业听记采集范围配置无效',503);
+    return setting.value==='true';
+  }
+  const dwsClient=(s,key,memberId)=>clientFactory({...s,credentialDir:credential(key),ownOnly:dwsOwnOnly(memberId)});
+  const client=s=>s.provider==='personal_mcp'?personal(s.credential_key,s.member_id):dwsClient({...s,corpId:s.corp_id,userId:s.user_id,profile:s.corp_id+':'+s.user_id},s.credential_key,s.member_id);
   function recordSource(actor,r){current(actor);const s=one(db,'SELECT * FROM minutes_sources WHERE id=?',r.source_id);assert(s?.connection_state==='connected','听记连接已停止，请本人重新授权',409);assert(one(db,'SELECT id FROM users WHERE id=? AND active=1 AND business_member=1 AND developer_admin=0',s.member_id),'听记账号归属成员已停用',403);return s;}
   function target(actor,customerId,opportunityId){
     const a=current(actor);assert(!opportunityId||Number.isSafeInteger(opportunityId),'商机编号无效');assert(!customerId||Number.isSafeInteger(customerId),'客户编号无效');
@@ -58,7 +68,7 @@ export function createMinutesService(db,{binary=process.env.CRM_MINUTES_BINARY||
     if(identity)assert(JSON.stringify(expected)===JSON.stringify(identity),'成员身份已变化，请重新授权',409);
     if(candidate.provider==='personal_mcp'){assert(accountMode==='separate_account'&&candidate.grantKey===candidate.key,'个人听记授权来源无效',403);await personal(candidate.key,actor.id).verify();return expected;}
     assert(/^ding[a-zA-Z0-9]+$/.test(candidate.corpId),'授权组织标识无效',502);
-    const c=clientFactory({...candidate,credentialDir:credential(candidate.key)});await c.verify();
+    const c=dwsClient(candidate,candidate.key,actor.id);await c.verify();
     if(accountMode==='separate_account'){
       // Two independently authorized accounts need not share a directory user,
       // union ID or phone. The CRM member or verified developer confirms ownership.
@@ -92,39 +102,68 @@ export function createMinutesService(db,{binary=process.env.CRM_MINUTES_BINARY||
       assert(!state.cancelled&&state.expires>Date.now(),'授权已取消或过期',409);
       const expected=await verify(actor,{...candidate,key:state.key},{accountMode:state.accountMode,identity:state.identity});
       const approved=state.accountMode==='separate_account'?[]:await verifiedProfiles(actor,candidate,state.key,expected);
-      const c=clientFactory({...candidate,credentialDir:credential(state.key)});await c.list({from:state.started,to:now(),cursor:null});
+      const c=dwsClient(candidate,state.key,actor.id);await c.list({from:state.started,to:now(),cursor:null});
       transaction(db,()=>{const latest=binding(actor);assert(JSON.stringify(latest)===JSON.stringify(expected),'成员身份已变化，请重新授权',409);const a=one(db,'SELECT status FROM minutes_authorizations WHERE id=?',id);assert(a&&['starting','awaiting','verifying'].includes(a.status),'授权已结束',409);const safe={...publicProfile(candidate),accountMode:state.accountMode,crmIdentity:expected};run(db,"UPDATE minutes_authorizations SET status='pending_confirmation',candidate=?,verified_profiles=? WHERE id=?",JSON.stringify(safe),JSON.stringify(approved),id);audit(actor,'听记授权身份核验',id,{account_mode:state.accountMode});});
     }catch(e){run(db,"UPDATE minutes_authorizations SET status='failed',error_message=?,finished_at=? WHERE id=? AND status IN('starting','awaiting','verifying')",e.status?e.message:'听记授权未完成，请重新发起',now(),id);}
     finally{clearTimeout(state.timer);state.control=null;}
   }
+  const completedFullHistory=id=>!!one(db,"SELECT 1 FROM minutes_sync_runs WHERE source_id=? AND mode='history' AND from_time='1970-01-01T00:00:00.000Z' AND status IN('success','partial') AND cursor IS NULL LIMIT 1",id);
   async function executeSync(actor,id,{authorize=()=>current(actor),automatic=false,history=false,range=null,resume=null,runId=randomUUID()}={}){
     assert(!automatic||deployment==='production','本地禁止运行听记自动采集',403);assert(enabled,'听记连接器尚未配置，请联系项目负责人',503);authorize();const s=source(actor,id,{connected:true});assert(!syncing.has(id),'此账号正在采集，请稍后刷新',409);syncing.add(id);
-    const fullHistory=automatic&&one(db,"SELECT 1 FROM minutes_sync_runs WHERE source_id=? AND from_time='1970-01-01T00:00:00.000Z' AND status IN('success','partial') LIMIT 1",id);
+    const fullHistory=automatic&&completedFullHistory(id);
     const incrementalSource=fullHistory?{...s,collect_from:'1970-01-01T00:00:00.000Z'}:s;
     const from=resume?.from_time||range?.from||(history?'1970-01-01T00:00:00.000Z':minutesIncrementalFrom(incrementalSource,Date.now(),{automatic})),to=resume?.to_time||range?.to||now();
     try{
-      if(resume?.id===runId)run(db,"UPDATE minutes_sync_runs SET status='running',error_message='',finished_at=NULL WHERE id=?",runId);
+      const corporate=s.provider==='dws',ownOnly=corporate&&dwsOwnOnly(s.member_id);
+      if(corporate&&resume?.cursor&&resume.cursor.startsWith(ownCursorPrefix)!==ownOnly){
+        // A checkpoint belongs to the list that issued it. Re-read the window on a scope change.
+        resume={...resume,pages:0,fetched:0,cursor:null};
+      }
+      if(resume?.id===runId)run(db,"UPDATE minutes_sync_runs SET status='running',error_message='',finished_at=NULL,pages=?,fetched=?,cursor=? WHERE id=?",resume.pages,resume.fetched,resume.cursor,runId);
       else run(db,"INSERT INTO minutes_sync_runs(id,source_id,status,from_time,to_time,created_at,mode,pages,fetched,cursor) VALUES(?,?,'running',?,?,?,?,?,?,?)",runId,id,from,to,now(),history?'history':'incremental',resume?.pages||0,resume?.fetched||0,resume?.cursor||null);
-      const c=client(s);await c.verify();let cursor=resume?.cursor||null;const seen=new Set();let count=resume?.fetched||0,partial=!!(resume?.pages&&one(db,"SELECT 1 FROM minutes_records r WHERE r.source_id=? AND r.start_time>=? AND r.start_time<? AND (r.media_state='failed' OR (SELECT COUNT(*) FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript'))<2 OR EXISTS(SELECT 1 FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript') AND a.state IN('pending','failed','unsupported_shape'))) LIMIT 1",id,from,to));
-      for(let page=0;;page++){
-        assert(page<100&&!seen.has(cursor),history?'历史听记本轮分页尚未读完，请继续读取；已保存页面会保留':'听记分页未完整返回，请稍后重试',502);seen.add(cursor);authorize();source(actor,id,{connected:true});
-        const result=await c.list({from:history&&from==='1970-01-01T00:00:00.000Z'?null:from,to,cursor});assert(Array.isArray(result.items)&&(result.next===null||typeof result.next==='string'&&result.next),'听记分页返回不完整',502);
-        let tags=null;if(c.tagEvidence)try{tags=await c.tagEvidence(result.items.map(r=>r.uuid));}catch{}
+      const c=client(s);await c.verify();let cursor=ownOnly?resume?.cursor?.slice(ownCursorPrefix.length)||null:resume?.cursor||null;const seen=new Set();let count=resume?.fetched||0,partial=!!(resume?.pages&&one(db,"SELECT 1 FROM minutes_records r WHERE r.source_id=? AND r.start_time>=? AND r.start_time<? AND (r.media_state='failed' OR (SELECT COUNT(*) FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript'))<2 OR EXISTS(SELECT 1 FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript') AND a.state IN('pending','failed','unsupported_shape'))) LIMIT 1",id,from,to));
+      function checkConnection(){
+        authorize();
+        const latest=source(actor,id,{connected:true});
+        assert(latest.credential_key===s.credential_key&&latest.collect_from===s.collect_from,'听记账号连接已变化',409);
+        if(corporate)assert(dwsOwnOnly(s.member_id)===ownOnly,'成员的企业听记采集范围已变化，请重试',409);
+      }
+      async function readRecords(items,windowFrom,windowTo,onlyMissing=false){
         const records=[];
-        for(const raw of result.items){
+        const discovered=onlyMissing?new Set():null;
+        for(const raw of items){
           assert(typeof raw.uuid==='string'&&/^[-a-zA-Z0-9_]{1,240}$/.test(raw.uuid)&&typeof raw.title==='string'&&Number.isSafeInteger(raw.startTime)&&raw.startTime>0&&Number.isSafeInteger(raw.durationMicros)&&raw.durationMicros>=0,'听记记录字段不完整',502);
-          const start=new Date(raw.startTime).toISOString();if((!history&&!automatic&&start<s.collect_from)||start<from||start>=to)continue;
+          const start=new Date(raw.startTime).toISOString();if((!history&&!automatic&&start<s.collect_from)||start<windowFrom||start>=windowTo)continue;
+          if(onlyMissing){
+            if(discovered.has(raw.uuid)||one(db,'SELECT 1 FROM minutes_records WHERE source_id=? AND external_id=?',id,raw.uuid))continue;
+            discovered.add(raw.uuid);
+            checkConnection();
+          }
           let media;try{media=await c.audio(raw.uuid);assert(['available','unavailable','unsupported'].includes(media.state),'录音状态无效',502);if(media.state==='available')assert(safeMinutesAudio(media.url),'录音域名未经核验',502);}catch{media={state:'failed',reason:'录音读取未完成'};}
-          const artifacts=normalizeArtifacts(await c.artifacts(raw.uuid));if(media.state==='failed'||retryableCore(artifacts))partial=true;
+          const artifacts=normalizeArtifacts(await c.artifacts(raw.uuid));if(!onlyMissing&&(media.state==='failed'||retryableCore(artifacts)))partial=true;
           records.push({raw,start,media,artifacts});
         }
-        transaction(db,()=>{authorize();const latest=source(actor,id,{connected:true});assert(latest.credential_key===s.credential_key,'听记账号连接已变化',409);
-          for(const {raw,start,media,artifacts} of records){run(db,`INSERT INTO minutes_records(source_id,external_id,title,start_time,duration_ms,media_state,media_reason,synced_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id,external_id) DO UPDATE SET title=excluded.title,start_time=excluded.start_time,duration_ms=excluded.duration_ms,media_state=excluded.media_state,media_reason=excluded.media_reason,synced_at=excluded.synced_at`,id,raw.uuid,raw.title.slice(0,500),start,Math.floor(raw.durationMicros/1000),media.state,media.reason||'',now());const saved=one(db,'SELECT id FROM minutes_records WHERE source_id=? AND external_id=?',id,raw.uuid);saveArtifacts(saved.id,artifacts);followup(saved.id);
-            const old=one(db,"SELECT content FROM minutes_artifacts WHERE record_id=? AND kind='recognition'",saved.id);let previous={};try{previous=JSON.parse(old?.content||'{}');}catch{}
-            const recognized=recognizeMinutes({tags:tags?.[raw.uuid]||[],verified:!!tags,recording:media.state==='available'||previous.recording_evidence==='present',member:one(db,'SELECT * FROM users WHERE id=?',s.member_id),config:activityTags});
-            run(db,"INSERT INTO minutes_artifacts(record_id,kind,state,content,reason,checked_at) VALUES(?,'recognition','ready',?,?,?) ON CONFLICT(record_id,kind) DO UPDATE SET content=excluded.content,reason=excluded.reason,checked_at=excluded.checked_at",saved.id,JSON.stringify(recognized),recognized.reason,now());
-          }
-          count+=records.length;run(db,'UPDATE minutes_sync_runs SET pages=pages+1,fetched=?,cursor=? WHERE id=?',count,result.next,runId);
+        return records;
+      }
+      function saveRecords(records,tags){
+        for(const {raw,start,media,artifacts} of records){run(db,`INSERT INTO minutes_records(source_id,external_id,title,start_time,duration_ms,media_state,media_reason,synced_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id,external_id) DO UPDATE SET title=excluded.title,start_time=excluded.start_time,duration_ms=excluded.duration_ms,media_state=excluded.media_state,media_reason=excluded.media_reason,synced_at=excluded.synced_at`,id,raw.uuid,raw.title.slice(0,500),start,Math.floor(raw.durationMicros/1000),media.state,media.reason||'',now());const saved=one(db,'SELECT id FROM minutes_records WHERE source_id=? AND external_id=?',id,raw.uuid);saveArtifacts(saved.id,artifacts);followup(saved.id);
+          const old=one(db,"SELECT content FROM minutes_artifacts WHERE record_id=? AND kind='recognition'",saved.id);let previous={};try{previous=JSON.parse(old?.content||'{}');}catch{}
+          const recognized=recognizeMinutes({tags:tags?.[raw.uuid]||[],verified:!!tags,recording:media.state==='available'||previous.recording_evidence==='present',member:one(db,'SELECT * FROM users WHERE id=?',s.member_id),config:activityTags});
+          if(ownOnly)recognized.dws_list_scope='mine';
+          run(db,"INSERT INTO minutes_artifacts(record_id,kind,state,content,reason,checked_at) VALUES(?,'recognition','ready',?,?,?) ON CONFLICT(record_id,kind) DO UPDATE SET content=excluded.content,reason=excluded.reason,checked_at=excluded.checked_at",saved.id,JSON.stringify(recognized),recognized.reason,now());
+        }
+      }
+      for(let page=0;;page++){
+        assert(page<100&&!seen.has(cursor),history?'历史听记本轮分页尚未读完，请继续读取；已保存页面会保留':'听记分页未完整返回，请稍后重试',502);seen.add(cursor);checkConnection();
+        const result=await c.list({from:history&&from==='1970-01-01T00:00:00.000Z'?null:from,to,cursor});assert(Array.isArray(result.items)&&(result.next===null||typeof result.next==='string'&&result.next),'听记分页返回不完整',502);
+        checkConnection();
+        let tags=null;if(c.tagEvidence)try{tags=await c.tagEvidence(result.items.map(r=>r.uuid));}catch{}
+        const records=await readRecords(result.items,from,to);
+        transaction(db,()=>{
+          checkConnection();
+          saveRecords(records,tags);
+          const checkpoint=ownOnly&&result.next?ownCursorPrefix+result.next:result.next;
+          count+=records.length;run(db,'UPDATE minutes_sync_runs SET pages=pages+1,fetched=?,cursor=? WHERE id=?',count,checkpoint,runId);
         });
         if(result.next===null)break;cursor=result.next;
       }
@@ -133,13 +172,19 @@ export function createMinutesService(db,{binary=process.env.CRM_MINUTES_BINARY||
         // came from an explicit historical import). Retry a bounded, rotating
         // batch without re-importing history or rewriting manual associations.
         const started=one(db,'SELECT created_at FROM minutes_sync_runs WHERE id=?',runId).created_at;
-        const pending=all(db,"SELECT r.* FROM minutes_records r WHERE r.source_id=? AND r.synced_at<? AND (r.media_state='failed' OR (SELECT COUNT(*) FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript'))<2 OR EXISTS(SELECT 1 FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript') AND a.state IN('pending','failed','unsupported_shape'))) ORDER BY r.synced_at,r.id LIMIT 5",id,started);
+        // Legacy records may come from the wider list. Only refresh their content
+        // after the restricted source has independently returned the same UUID.
+        const owned=ownOnly?" AND EXISTS(SELECT 1 FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind='recognition' AND CASE WHEN json_valid(a.content) THEN json_extract(a.content,'$.dws_list_scope') END='mine')":"";
+        const pending=all(db,"SELECT r.* FROM minutes_records r WHERE r.source_id=? AND r.synced_at<?"+owned+" AND (r.media_state='failed' OR (SELECT COUNT(*) FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript'))<2 OR EXISTS(SELECT 1 FROM minutes_artifacts a WHERE a.record_id=r.id AND a.kind IN('summary','transcript') AND a.state IN('pending','failed','unsupported_shape'))) ORDER BY r.synced_at,r.id LIMIT 5",id,started);
         for(const r of pending){
-          authorize();assert(source(actor,id,{connected:true}).credential_key===s.credential_key,'听记账号连接已变化',409);
+          checkConnection();
           let media;try{media=await c.audio(r.external_id);assert(['available','unavailable','unsupported'].includes(media.state),'录音状态无效',502);if(media.state==='available')assert(safeMinutesAudio(media.url),'录音域名未经核验',502);}catch{media={state:'failed',reason:'录音读取未完成'};}
           const artifacts=normalizeArtifacts(await c.artifacts(r.external_id));if(media.state==='failed'||retryableCore(artifacts))partial=true;
-          transaction(db,()=>{authorize();assert(source(actor,id,{connected:true}).credential_key===s.credential_key,'听记账号连接已变化',409);run(db,'UPDATE minutes_records SET media_state=?,media_reason=?,synced_at=? WHERE id=?',media.state,media.reason||'',now(),r.id);saveArtifacts(r.id,artifacts);followup(r.id);});
+          transaction(db,()=>{checkConnection();run(db,'UPDATE minutes_records SET media_state=?,media_reason=?,synced_at=? WHERE id=?',media.state,media.reason||'',now(),r.id);saveArtifacts(r.id,artifacts);followup(r.id);});
         }
+      }
+      if(automatic&&!history&&s.provider==='personal_mcp'){
+        await reconcilePersonalMinutes({db,source:s,from:incrementalSource.collect_from,to:from,client:c,authorize:checkConnection,readRecords,saveRecords,audit});
       }
       transaction(db,()=>{authorize();const latest=source(actor,id,{connected:true});if(history&&!automatic)run(db,'UPDATE minutes_sources SET last_synced_at=? WHERE id=?',now(),id);else run(db,'UPDATE minutes_sources SET synced_until=?,last_synced_at=? WHERE id=?',latest.synced_until&&latest.synced_until>to?latest.synced_until:to,now(),id);run(db,'UPDATE minutes_sync_runs SET status=?,finished_at=? WHERE id=?',partial?'partial':'success',now(),runId);audit(automatic?null:actor,history?'听记历史接口采集':'听记接口采集',id,{run_id:runId,fetched:count,status:partial?'partial':'success'});});
       return {id:runId,fetched:count,status:partial?'partial':'success',message:partial?'采集完成，部分正文或录音仍待读取':history?'历史听记读取完成':'新听记采集完成'};
@@ -379,13 +424,13 @@ export function createMinutesService(db,{binary=process.env.CRM_MINUTES_BINARY||
         const actor=one(db,'SELECT * FROM users WHERE id=?',s.member_id);
         // Resume the failed fixed window and cursor before advancing to a new
         // window. Successfully committed pages survive outages and restarts.
-        const full=!!one(db,"SELECT id FROM minutes_sync_runs WHERE source_id=? AND mode='history' AND from_time='1970-01-01T00:00:00.000Z' AND status IN('success','partial') LIMIT 1",s.id);
-        const attempts=all(db,"SELECT * FROM minutes_sync_runs WHERE source_id=? AND "+(full?"mode='incremental'":"mode='history' AND from_time='1970-01-01T00:00:00.000Z'")+" ORDER BY rowid DESC LIMIT 2",s.id),latest=attempts[0];let resume=latest?.status==='failed'?latest:null;
+        const initialHistory=!completedFullHistory(s.id);
+        const attempts=all(db,"SELECT * FROM minutes_sync_runs WHERE source_id=? AND "+(initialHistory?"mode='history' AND from_time='1970-01-01T00:00:00.000Z'":"mode='incremental'")+" ORDER BY rowid DESC LIMIT 2",s.id),latest=attempts[0];let resume=latest?.status==='failed'?latest:null;
         // Provider cursors can expire during an outage. If the same checkpoint
         // fails twice, reconcile its original window again; upserts preserve
         // committed records and associations without requiring a manual reset.
         if(resume?.cursor&&attempts[1]?.status==='failed'&&attempts[1].cursor===resume.cursor&&attempts[1].from_time===resume.from_time&&attempts[1].to_time===resume.to_time)resume={...resume,cursor:null,pages:0,fetched:0};
-        try{const result=await sync(actor,s.id,{automatic:true,history:!full,resume});results.push({source_id:s.id,...result});}
+        try{const result=await sync(actor,s.id,{automatic:true,history:initialHistory,resume});results.push({source_id:s.id,...result});}
         catch{results.push({source_id:s.id,status:'failed'});}
       }
       return {status:results.some(r=>r.status==='failed')?'failed':results.some(r=>r.status==='partial')?'partial':'success',sources:results};

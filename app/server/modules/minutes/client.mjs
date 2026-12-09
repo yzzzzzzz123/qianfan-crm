@@ -100,10 +100,14 @@ export function createMinutesClient(source,{run=execute,binary=defaultMinutesBin
    artifacts.transcript=await transcript(id);
    return artifacts;
   },
-  // The selected profile is fixed to the verified CRM member. "all" includes
-  // meetings explicitly shared with that account, not another member's login.
-  // Omitting --start is necessary to retrieve older meetings via the API.
-  async list({from,to,cursor}){const x=await call(['minutes','list','all','--limit','20',...(from?['--start',from]:[]),...(to?['--end',to]:[]),...(cursor?['--cursor',cursor]:[])]);const r=x.result;if(!r||!Array.isArray(r.itemList)||typeof r.hasMore!=='boolean'||r.hasMore&&(typeof r.nextToken!=='string'||!r.nextToken))throw new AppError(502,'MINUTES_PAGE','闪记分页返回不完整，本页未提交');return {items:r.itemList,next:r.hasMore?r.nextToken:null};},
+  // Both lists use the verified profile. Only "all" includes notes shared with it.
+  async list({from,to,cursor}){
+   const scope=source.ownOnly?'mine':'all';
+   const x=await call(['minutes','list',scope,'--limit','20',...(from?['--start',from]:[]),...(to?['--end',to]:[]),...(cursor?['--cursor',cursor]:[])]);
+   const r=x.result;
+   if(!r||!Array.isArray(r.itemList)||typeof r.hasMore!=='boolean'||r.hasMore&&(typeof r.nextToken!=='string'||!r.nextToken))throw new AppError(502,'MINUTES_PAGE','闪记分页返回不完整，本页未提交');
+   return {items:r.itemList,next:r.hasMore?r.nextToken:null};
+  },
   async audio(id){const x=await call(['minutes','get','audio','--id',id]);const r=x.result;if(!r||typeof r.filtered!=='boolean')throw new AppError(502,'MINUTES_AUDIO','闪记录音接口返回不完整');if(r.filtered)return {state:'unsupported',reason:r.filterReason==='VOIP_NOT_SUPPORTED'?'语音通话类闪记暂不支持录音读取':'该录音受源接口限制'};if(typeof r.audioUrl!=='string'||!r.audioUrl)return {state:'unavailable',reason:'源接口未提供可播放录音'};return {state:'available',reason:'',url:r.audioUrl};},
  };
 }

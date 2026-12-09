@@ -18,7 +18,7 @@ async function context(t){
   const clientFactory=source=>({
     async verify(){},
     async employeeIdentity(expected){return {...expected,userId:upstream.identityMismatch||upstream.mismatchedProfiles?.includes(source.profile)?'another-user':expected.userId};},
-    async list(query){upstream.calls.push(query);if(upstream.hold)await upstream.hold;return upstream.listResponder?upstream.listResponder(query):{items:upstream.items,next:null};},
+    async list(query){upstream.calls.push(query);if(upstream.hold)await upstream.hold;return upstream.listResponder?upstream.listResponder(query,source):{items:upstream.items,next:null};},
     async artifacts(){return {summary:{state:'ready',content:'真实接口总结样例',reason:''},transcript:{state:'ready',content:'发言人：完整逐字稿',reason:''},speaker_insights:{state:'unavailable',content:'',reason:'源接口未返回'},quality:{state:'unavailable',content:'',reason:'尚未核验'}};},
     async audio(){return {state:'available',reason:'',url:'https://mozi-conf-tingwu.oss-cn-beijing.aliyuncs.com/isolated.mp3'};},
   });
@@ -98,6 +98,59 @@ test('历史任务等待时注销登录，不将上游返回内容保存到数�
   const job=await f.request(`/minutes/sources/${id}/history`,{actor:f.sales,method:'POST',body:{}});assert.equal(job.status,200);
   await f.request('/auth/logout',{actor:f.sales,method:'POST',body:{}});release();f.upstream.hold=null;await f.service.minutes.shutdown();
   assert.equal(one(f.db,'SELECT COUNT(*) n FROM minutes_records').n,0);assert.equal(one(f.db,'SELECT status FROM minutes_sync_runs WHERE id=?',job.body.id).status,'failed');
+});
+
+test('企业来源按 CRM 成员固定本人范围，授权探测、增量及管理员代读历史共用同一范围',async t=>{
+  const f=await context(t),calls=[];
+  const own=f.item('created-by-profile'),shared=f.item('shared-with-profile');
+  f.upstream.listResponder=(query,source)=>createMinutesClient(source,{run:async(binary,args)=>{
+    calls.push({scope:args[2],profile:args[args.indexOf('--profile')+1]});
+    const itemList=args[2]==='mine'?[own]:[own,shared];
+    return {stdout:JSON.stringify({success:true,result:{itemList,hasMore:false}})};
+  }}).list(query);
+  run(f.db,"INSERT INTO settings VALUES('minutes_dws_own_only:3','true')");
+  const unrestricted=await f.connect(f.sales);
+  const firstProfile=f.upstream.candidate.profile;
+  f.upstream.candidate={...f.upstream.candidate,userId:'100003',profile:'dingTestCorp:100003'};
+  const restricted=await f.connect(f.other),admin=one(f.db,'SELECT * FROM users WHERE id=1');
+  t.mock.timers.tick(1000);
+  for(const id of [restricted,unrestricted]){
+    await f.service.minutes.sync(admin,id);
+    await f.service.minutes.sync(admin,id,{history:true});
+  }
+  assert.deepEqual(calls.filter(c=>c.profile===firstProfile).map(c=>c.scope),['all','all','all']);
+  assert.deepEqual(calls.filter(c=>c.profile===f.upstream.candidate.profile).map(c=>c.scope),['mine','mine','mine']);
+  const ids=id=>all(f.db,'SELECT external_id FROM minutes_records WHERE source_id=? ORDER BY external_id',id).map(r=>r.external_id);
+  assert.deepEqual(ids(restricted),[own.uuid]);
+  assert.deepEqual(ids(unrestricted),[own.uuid,shared.uuid]);
+});
+
+test('企业来源收紧后重跑旧分页，不自动补读旧共享正文，仍可补读已核验的本人正文',async t=>{
+  const f=await context(t),sourceId=await f.connect(),member=one(f.db,'SELECT * FROM users WHERE id=2');
+  const old=f.item('old-shared'),owned=f.item('old-owned');
+  t.mock.timers.tick(1000);
+  f.upstream.items=[old];await f.service.minutes.sync(member,sourceId);
+  run(f.db,"INSERT INTO settings VALUES('minutes_dws_own_only:2','true')");
+  const runId=randomUUID(),from='1970-01-01T00:00:00.000Z',to=new Date().toISOString();
+  run(f.db,"INSERT INTO minutes_sync_runs(id,source_id,status,mode,from_time,to_time,pages,fetched,cursor,created_at) VALUES(?,?,'failed','history',?,?,1,4,'old-all-token',?)",runId,sourceId,from,to,to);
+  const cursors=[];let fail=true;
+  f.upstream.listResponder=(q,s)=>{
+    assert.equal(s.ownOnly,true);cursors.push(q.cursor);
+    if(q.cursor&&fail)throw new Error('fixture page outage');
+    return q.cursor?{items:[],next:null}:{items:[owned],next:'owned-next'};
+  };
+  f.service.minutes.retryRun(member,runId);await f.service.minutes.shutdown();
+  assert.equal(one(f.db,'SELECT status FROM minutes_sync_runs WHERE id=?',runId).status,'failed');
+  fail=false;f.service.minutes.retryRun(member,runId);await f.service.minutes.shutdown();
+  assert.deepEqual(cursors,[null,'owned-next','owned-next']);
+  const finished=one(f.db,'SELECT * FROM minutes_sync_runs WHERE id=?',runId);
+  assert.equal(finished.pages,2);assert.equal(finished.fetched,1);assert.equal(finished.status,'success');
+  run(f.db,"UPDATE minutes_records SET media_state='failed' WHERE source_id=?",sourceId);
+  f.upstream.listResponder=()=>({items:[],next:null});t.mock.timers.tick(1000);
+  const isolated=createMinutesService(f.db,{...f.minutesOptions,deployment:'production'});
+  try{await isolated.sync(member,sourceId,{automatic:true});}finally{await isolated.shutdown();}
+  assert.equal(one(f.db,'SELECT media_state FROM minutes_records WHERE external_id=?',old.uuid).media_state,'failed');
+  assert.equal(one(f.db,'SELECT media_state FROM minutes_records WHERE external_id=?',owned.uuid).media_state,'available');
 });
 
 test('真实连接命令读取当前已核验profile全部有权听记，历史不带开始时间，新增保留时间范围',async()=>{
