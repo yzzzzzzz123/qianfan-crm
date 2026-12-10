@@ -43,7 +43,8 @@ import {createMinutesController} from './modules/minutes.js';
 import {companyProfileFeedback} from './modules/customers.js';
 import {winReportRetryForm} from './modules/win-reports.js';
 import {salesPolicyFromForm} from './modules/commission-policy.js';
-import {shiftCommissionPeriod,currentCommissionPeriod} from './modules/commission-period.js';
+import {createCommissionPeriodNavigation} from './modules/commission-period.js';
+import {commissionPeriodLoading} from './modules/incentives.js';
 import {buildCommissionExport,commissionIssueRows} from './modules/commission-view-model.js';
 import {
   esc,
@@ -119,6 +120,16 @@ const toast = (msg, error = false) => {
   toastTimer = setTimeout(() => el.classList.remove("visible"), 4500);
 };
 
+const commissionNavigation=createCommissionPeriodNavigation({
+  getPeriod:()=>S?.commission?.period||'',
+  getContext:()=>S?[current,S.actor.id,S.actor.role].join(':'):'',
+  read:period=>api('/state?'+new URLSearchParams({commissionPeriod:period})),
+  validate:(state,period)=>{if(state?.commission?.period!==period||state.actor?.id!==S.actor.id||state.actor?.role!==S.actor.role)throw Error('提成返回的月份或账号不一致，请重新切换');},
+  onPending:period=>{stateRequest++;commissionPeriod=period;content();},
+  commit:(state,period)=>{commissionPeriod=period;applyState(state);},
+  onFailure:period=>{commissionPeriod=period;content();},
+  onError:error=>toast(error.message,true),
+});
 const commissionLedger=installCommissionLedger(()=>S,{api,getP,content,reload,openHtml,toast});
 installCatalogController(()=>S,{api,reload,openHtml,toast});const minutesController=createMinutesController({getS:()=>S,getP,openHtml,content,reload,toast});
 async function showExpenses(contractId){expenseData=await api('/contracts/'+contractId+'/expenses');openHtml(expenseWorkspace(S,expenseData),true);}
@@ -132,12 +143,14 @@ function content() {
   minutesController.beforeRender();
   const main = document.querySelector("#content");
   main.dataset.view = current;
-  main.innerHTML = renderPage(S, getP());
+  const changingPeriod=current==='commissions'&&commissionNavigation.isLoading();
+  main.setAttribute('aria-busy',String(changingPeriod));
+  main.innerHTML = changingPeriod?commissionPeriodLoading(S,commissionNavigation.selected()):renderPage(S,getP());
   if(current==='sales-map')salesMapController.mount(main.querySelector('.sales-map'),S,getP());
   void minutesController.mountFilters();
   if(current==='intake')restoreIntakeUpload();
   livePresence.mount();
-  commissionLedger.mount();
+  if(!changingPeriod)commissionLedger.mount();
   document.title = `千帆 CRM · ${pages[current][0]}`;
 }
 function render() {
@@ -156,7 +169,11 @@ async function reload({background=false}={}) {
   if(month)query.set('month',month);
   if(commissionPeriod)query.set('commissionPeriod',commissionPeriod);
   const state=await api('/state'+(query.size?'?'+query:''));
-  if(request!==stateRequest||current!==page||background&&(isSearchComposing()||dialog.open||current==='commissions'&&getP().commissionView==='details'))return false;
+  if(request!==stateRequest||current!==page||background&&(isSearchComposing()||dialog.open||current==='commissions'&&(getP().commissionView==='details'||commissionNavigation.isLoading())))return false;
+  applyState(state);
+  return true;
+}
+function applyState(state){
   S=state;
   for(const [id,actorId] of profileRequests){
     if(S.actor.id!==actorId){profileRequests.delete(id);continue;}
@@ -167,7 +184,6 @@ async function reload({background=false}={}) {
   }
   if(S.developer)setSimulationIdentity(S.actor.id);
   render();
-  return true;
 }
 let commissionRefreshing=false;
 const commissionDetailKey=detail=>{
@@ -177,7 +193,7 @@ const commissionDetailKey=detail=>{
   return `${section?.className}:${detail.className}:${siblings.indexOf(detail)}`;
 };
 async function refreshRealtimeCommissions(manual=false){
-  if(commissionRefreshing||!S||current!=='commissions'||document.hidden||dialog.open||panel)return;
+  if(commissionRefreshing||commissionNavigation.isLoading()||!S||current!=='commissions'||document.hidden||dialog.open||panel)return;
   if(!manual&&(getP().commissionView==='details'||document.activeElement?.matches('input,select,textarea')||document.querySelector('.commission-live [aria-expanded="true"]')))return;
   commissionRefreshing=true;
   const actor=S.actor.id,period=S.commission.period,scrollY=window.scrollY;
@@ -279,7 +295,7 @@ function openForm(type, id = "", quarter = "") {
   formReturn = panel?{...panel,scrollTop:dialog.scrollTop,...customerSections()}:null;
   openHtml(formContent(S, type, id, quarter), false);
   mountCatalogFields(dialog,S);
-  const versionRecord=['contract-meta','contract-maintain','contract-items','contract-project','contract-terminate'].includes(type)?S.contracts.find(c=>c.id===Number(id)):type==='edit-customer'?S.customers.find(c=>c.id===Number(id)):type==='edit-opportunity'?S.opportunities.find(o=>o.id===Number(id)):null;
+  const versionRecord=['contract-meta','contract-maintain','contract-items','contract-project','contract-terminate'].includes(type)?S.contracts.find(c=>c.id===Number(id)):type==='edit-customer'?S.customers.find(c=>c.id===Number(id)):['edit-opportunity','opportunity-stage'].includes(type)?S.opportunities.find(o=>o.id===Number(id)):null;
   if(versionRecord?.version){const hidden=document.createElement('input');hidden.type='hidden';hidden.name='expected_version';hidden.value=versionRecord.version;dialog.querySelector('form')?.append(hidden);}
   if(closureFormTypes.has(type))dialog.querySelector('form')?.classList.add('compact-business-form');
   if(['customer','edit-customer','sales-map-address'].includes(type))addressEditorCleanup=mountAddressEditor(dialog.querySelector('form'),S,{api,toast})||(()=>{});
@@ -578,11 +594,11 @@ document.addEventListener("click", async (e) => {
     if(['contract-delete','contract-meta','contract-items','contract-upload','contract-terminate','payment-void','payment-reconcile','payment-maintain','contract-maintain','contract-project','item-margin','payment-plan','contract-extract','collection-receive'].includes(action)){openForm(action,id);return;}
     if(action==='collection'){openPanel('collection',id);return;}
     if(action==='contract-collections'){if(dialog.open)dialog.close();panel=null;formReturn=null;navigate('collections',{contractId:Number(id),q:'',owner:'',stage:'',level:'',customerLevel:'',saleType:'',from:'',to:'',risk:''});return;}
-    if(action==='commission-last-month'){const date=new Date(S.today+'T12:00:00Z');date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()-1);commissionPeriod=date.toISOString().slice(0,7);await reload();return;}
+    if(action==='commission-last-month'){const date=new Date(S.today+'T12:00:00Z');date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()-1);await commissionNavigation.select(date.toISOString().slice(0,7));return;}
     if(['commission-previous-period','commission-next-period','commission-current-period'].includes(action)){
-      const selected=S.commission.period||S.today.slice(0,7);
-      commissionPeriod=action==='commission-current-period'?currentCommissionPeriod(selected,S.today):shiftCommissionPeriod(selected,action==='commission-previous-period'?-1:1);
-      await reload();return;
+      if(action==='commission-current-period')await commissionNavigation.current(S.today);
+      else await commissionNavigation.step(action==='commission-previous-period'?-1:1);
+      return;
     }
     if(action==='performance-toggle-filters'){getP().performanceFiltersOpen=!getP().performanceFiltersOpen;content();return;}
     if(action==='commission-issue'){await openCommissionIssue(el);return;}
@@ -791,6 +807,7 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (action === "logout") {
+      commissionNavigation.cancel();
       await api("/auth/logout", { method: "POST", body: {} });
       livePresence.stop();
       setSimulationIdentity('');
@@ -817,7 +834,7 @@ document.addEventListener("click", async (e) => {
       const oppIds = new Set(ownOpp.map((o) => o.id));
       const rows =
         kind === "新增漏斗"
-          ? ownOpp.filter((o) => o.created_at.startsWith(S.period) && o.sale_type !== "续费")
+          ? ownOpp.filter((o) => o.created_at.startsWith(S.period) && o.sale_type !== "续费" && o.procurement_relation !== "continuation")
           : kind === "对客报价"
             ? S.quotes.filter(
                 (q) => q.user_id === u.id && q.created_at.startsWith(S.period),
@@ -933,17 +950,18 @@ document.addEventListener("submit", async (e) => {
       if(!Object.keys(body).length){close();toast('没有需要保存的修改');return;}
     }
     if (type === "opportunity") path = "/opportunities";
-    if(type==='opportunity'&&(body.product_amount==null||String(body.product_amount).trim()===''))throw new Error('请填写cash金额（元）；无产品金额时请明确填写0');
+    if(['opportunity','edit-opportunity','opportunity-stage'].includes(type)&&b.data_correction)body.data_correction=true;
+    if(type==='opportunity'&&(body.product_amount==null||String(body.product_amount).trim()===''))throw new Error('请填写预计产品金额（元）；无产品金额时请明确填写0');
     if (type === "edit-opportunity"||type==='opportunity-stage') {
       path = "/opportunities/" + id;
       method = "PATCH";
       body=opportunityEditPayload(S,type,id,b);
-      if(type==='edit-opportunity')body.product_ids=[...form.querySelectorAll('[data-opportunity-product]:checked')].map(i=>Number(i.value));
+      if(['edit-opportunity','opportunity-stage'].includes(type))body.product_ids=[...form.querySelectorAll('[data-opportunity-product]:checked')].map(i=>Number(i.value));
       if(!Object.keys(body).length){close();toast('没有需要保存的修改');return;}
       if(Object.hasOwn(body,'product_amount')&&(body.product_amount==null||String(body.product_amount).trim()==='')){
         const previous=S.opportunities.find(record=>record.id===id);
         if(previous?.product_amount==null)delete body.product_amount;
-        else throw new Error('已有cash金额不能清空；无产品金额时请明确填写0');
+        else throw new Error('已有预计产品金额不能清空；无产品金额时请明确填写0');
       }
     }
     if (type === "activity") {path = "/activities";body=activityPlanPayload(form,b);}
@@ -1198,15 +1216,13 @@ document.addEventListener("change", async (e) => {
     content();
   }
   if(e.target.id==='commission-period-mode') {
-    const selected=S.commission.period||S.today.slice(0,7),quarter=selected.match(/^(\d{4})Q([1-4])$/);
-    const date=/^\d{4}-\d{2}$/.test(selected)?selected+'-01':quarter?`${quarter[1]}-${String((Number(quarter[2])-1)*3+1).padStart(2,'0')}-01`:selected.slice(0,4)+'-01-01',year=date.slice(0,4);
-    commissionPeriod=e.target.value==='month'?date.slice(0,7):S.commission.legacy_mode==='year'?year:`${year}Q${Math.ceil(Number(date.slice(5,7))/3)}`;
-    try {await reload();}catch(error){toast(error.message,true);}return;
+    await commissionNavigation.mode(e.target.value,S.commission.legacy_mode);return;
   }
-  if(['report-month','commission-period'].includes(e.target.id)) {
-    if(e.target.id==='report-month')reportMonth=e.target.value;else commissionPeriod=e.target.value;
-    try {await reload();}catch(error){toast(error.message,true);}
+  if(e.target.id==='commission-period'){await commissionNavigation.select(e.target.value);return;}
+  if(e.target.id==='report-month'){
+    reportMonth=e.target.value;try{await reload();}catch(error){toast(error.message,true);}
   }
+
 });
 document.addEventListener('toggle',event=>{
   if(current==='team'&&event.target.matches?.('.team-targets'))getP().teamTargetsOpen=event.target.open;
@@ -1337,6 +1353,7 @@ dialog.addEventListener("click", (e) => {
   }
 });
 window.addEventListener("hashchange", async () => {
+  commissionNavigation.cancel();
   clearTimeout(searchTimer);
   const view = location.hash.slice(1);
   current = Object.hasOwn(pages, view) ? view : "workbench";

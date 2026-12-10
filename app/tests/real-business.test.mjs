@@ -1,3 +1,4 @@
+import {dateAdd} from '../server/domain.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID,createHash } from 'node:crypto';
@@ -49,12 +50,12 @@ test('真实流程：草稿不计签约、不赢单、不收款；双方盖章�
 
 test('真实商机字段：合同总额、产品金额、销售分类和订单类型分开；外部来源不锁本地修改',async t=>{
   const f=await fixture(t),actor=await f.login(1);
-  const created=await f.request('/opportunities',{actor,method:'POST',body:opp(3,{...classified,amount:1200.34,product_amount:1000.12,next_action:'',follow_date:null})});
+  const created=await f.request('/opportunities',{actor,method:'POST',body:opp(3,{...classified,amount:1200.34,product_amount:1000.12,next_action:'确认本次采购',follow_date:dateAdd(2)})});
   assert.equal(created.status,200,JSON.stringify(created.body));
   const id=created.body.id,row=one(f.db,'SELECT * FROM opportunities WHERE id=?',id);
   assert.equal(row.amount,120034);assert.equal(row.product_amount,100012);assert.equal(row.sale_type,'新签自建');assert.equal(row.order_type,'代销');
   assert.equal(Object.hasOwn(row,'est_margin'),false);assert.equal(Object.hasOwn(row,'source'),false);assert.equal(Object.hasOwn(row,'nature'),false);
-  assert.equal((await f.request(`/opportunities/${id}`,{actor,method:'PATCH',body:{stage:'需求',amount:1500}})).status,200);
+  assert.equal((await f.request(`/opportunities/${id}`,{actor,method:'PATCH',body:{stage:'需求',amount:1500,reason:'已确认需求范围'}})).status,200);
   assert.equal((await f.request(`/opportunities/${id}`,{actor,method:'PATCH',body:{stage:'赢单'}})).status,400);
   assert.equal((await f.request(`/opportunities/${id}`,{actor,method:'PATCH',body:{amount:10}})).status,400);
   assert.equal((await f.request('/opportunities',{actor,method:'POST',body:opp(3,{...classified,amount:undefined})})).status,400);
@@ -98,13 +99,13 @@ test('已有历史cash和分类缺失不阻止维护其他字段，不猜补零�
   f.db.exec('BEGIN');for(const name of names)f.db.exec('DROP TRIGGER '+name);
   f.db.exec('UPDATE opportunities SET product_amount=NULL,sale_type=NULL,order_type=NULL WHERE id=1');
   for(const sql of triggers)f.db.exec(sql);f.db.exec('COMMIT');
-  const response=await f.request('/opportunities/1',{actor,method:'PATCH',body:{name:'维护已有历史商机',next_action:'补记本次跟进',stage:'需求',amount:100000,reason:'补记历史商机并核对阶段回退'}});
+  const response=await f.request('/opportunities/1',{actor,method:'PATCH',body:{name:'维护已有历史商机',next_action:'补记本次跟进',stage:'需求',amount:100000,reason:'补记历史商机并核对阶段回退',data_correction:true}});
   assert.equal(response.status,200,JSON.stringify(response.body));
   const historical=one(f.db,'SELECT name,next_action,stage,product_amount,sale_type,order_type FROM opportunities WHERE id=1');
   assert.deepEqual({...historical},{name:'维护已有历史商机',next_action:'补记本次跟进',stage:'需求',product_amount:null,sale_type:null,order_type:null});
   for(const body of [{product_amount:null},{product_amount:''},{sale_type:null},{order_type:''}])assert.equal((await f.request('/opportunities/1',{actor,method:'PATCH',body})).status,400);
   assert.equal(one(f.db,'SELECT product_amount FROM opportunities WHERE id=1').product_amount,null);
-  assert.equal((await f.request('/opportunities/1',{actor,method:'PATCH',body:{sale_type:'续费'}})).status,200);
+  assert.equal((await f.request('/opportunities/1',{actor,method:'PATCH',body:{sale_type:'续费',reason:'核对历史销售类型'}})).status,200);
   assert.equal(one(f.db,'SELECT order_type FROM opportunities WHERE id=1').order_type,null);
   assert.equal((await f.request('/opportunities/1',{actor,method:'PATCH',body:{product_amount:0,order_type:'代销'}})).status,200);
   assert.throws(()=>run(f.db,'UPDATE opportunities SET product_amount=NULL WHERE id=1'),/cash amount/);

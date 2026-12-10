@@ -75,17 +75,17 @@ test('待跟进只包含到期或逾期的进行中商机，未来风险与无�
 test('商机详情分别展示原始预计和实时签约，明确零与未知金额不混同',()=>{
   const o=opportunity(1,{stage:'赢单',amount:99000000,product_amount:88000000,forecast_amount:123456,forecast_product_amount:0,forecast_source:'initial_snapshot',signed_summary:signed({count:1,contract_ids:[100],amount:654321,product_amount:0,service_amount:654321,collected:12345})}),S=state([o]);
   const html=opportunityDetail(S,1),estimate=region(html,'opportunity-estimate'),actual=region(html,'opportunity-signed-summary');
-  assert.match(estimate,/初始登记预估/);assert.match(estimate,/¥1,234\.56/);assert.match(estimate,/预计产品金额<\/span><strong>¥0<\/strong>/);
+  assert.match(estimate,/签约前预估/);assert.match(estimate,/¥1,234\.56/);assert.match(estimate,/预计产品金额<\/span><strong>¥0<\/strong>/);
   assert.match(actual,/当前有效签约/);assert.match(actual,/¥6,543\.21/);assert.match(actual,/产品金额<\/span><strong>¥0<\/strong>/);assert.match(actual,/实际到账<\/span><strong>¥123\.45/);
   assert.doesNotMatch(estimate+actual,/¥990,000|¥880,000/,'legacy stored signed values must not appear as current amounts');
   o.forecast_amount=null;o.forecast_product_amount=null;o.signed_summary=signed({count:1,amount:null,product_amount:null,service_amount:null,collected:null});
-  const unknown=opportunityDetail(S,1);assert.match(region(unknown,'opportunity-estimate'),/预计商机金额<\/span><strong>未提供<\/strong>/);assert.doesNotMatch(region(unknown,'opportunity-estimate'),/¥0/);assert.doesNotMatch(region(unknown,'opportunity-signed-summary'),/¥0/);
+  const unknown=opportunityDetail(S,1);assert.match(region(unknown,'opportunity-estimate'),/签约前预估金额<\/span><strong>未提供<\/strong>/);assert.doesNotMatch(region(unknown,'opportunity-estimate'),/¥0/);assert.doesNotMatch(region(unknown,'opportunity-signed-summary'),/¥0/);
   assert.equal(opportunityActualAmount(o),null);assert.equal(opportunityActualProduct(o),null);
 });
 
 test('赢单无当前有效合同保留历史与异常提示，零签约不会冒充缺失预计值',()=>{
   const o=opportunity(1,{stage:'赢单',forecast_amount:null,forecast_product_amount:null,signed_summary:signed(),risk_reasons:['赢单但暂无可见有效合同，请核对关联记录']}),html=opportunityDetail(state([o]),1);
-  assert.match(html,/保留历史赢单/);assert.match(html,/暂无可见有效合同/);assert.match(region(html,'opportunity-signed-summary'),/合同金额<\/span><strong>¥0<\/strong>/);assert.match(region(html,'opportunity-estimate'),/预计商机金额<\/span><strong>未提供<\/strong>/);
+  assert.match(html,/保留历史赢单/);assert.match(html,/暂无可见有效合同/);assert.match(region(html,'opportunity-signed-summary'),/合同金额<\/span><strong>¥0<\/strong>/);assert.match(region(html,'opportunity-estimate'),/签约前预估金额<\/span><strong>未提供<\/strong>/);
   assert.doesNotMatch(html,/data-action="opportunity-stage"/);
 });
 

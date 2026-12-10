@@ -81,7 +81,7 @@ function opportunityCards(S, P, month) {
   const card = (id, label, iconName, description, rows, showAmount = false) => ({
     id:'opportunity-' + id, label, icon:iconName, description, rows, showAmount, unit:'条',
   });
-  const due = selectOpportunities({...S, opportunities:active}, {owner, risk:'today'})
+  const due = selectOpportunities({...S, opportunities:rows}, {owner, risk:'today'})
     .map(record => ({record, date:datePart(record.follow_date)}));
   return {scope, cards:[
     card('new', '本月新增商机', 'opportunities', '按商机创建日期', rows.map(record => ({record, date:createdDate(record.created_at)}))

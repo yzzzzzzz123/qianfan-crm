@@ -58,6 +58,8 @@ export const customer = (extra = {}) => ({
 export const opp = (customer_id, extra = {}) => ({
   customer_id,
   name: "核验商机",
+  requirement_summary: "核对客户采购范围与实施目标",
+  product_ids: [1],
   amount: "100000.00",
   product_amount: 0,
   stage: "线索",

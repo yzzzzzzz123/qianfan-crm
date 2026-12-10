@@ -69,7 +69,7 @@ test('当前报价按创建时间与ID选择，新有效报价替代旧过期版
 });
 
 test('进行中商务缺少计划或预计签约过期均有独立原因，结束商机不混入推进风险',async t=>{
-  const f=await fixture(t),actor=await f.login(1),oid=await createOpportunity(f,actor,{stage:'商务',amount:0,product_amount:0,next_action:'',follow_date:null,expected_date:null});
+  const f=await fixture(t),actor=await f.login(1),oid=await createOpportunity(f,actor,{stage:'商务',amount:0,product_amount:0,next_action:'',follow_date:null,expected_date:null,data_correction:true,reason:'隔离历史缺项核验'});
   let o=(await state(f,actor)).opportunities.find(o=>o.id===oid);
   assert.notEqual(o.risk.level,'normal');assert.ok(o.risk_reasons.includes('下一步未安排'));assert.ok(o.risk_reasons.includes('下次跟进日期未安排'));assert.ok(o.risk_reasons.includes('预计签约日待补充'));
   run(f.db,'UPDATE opportunities SET expected_date=? WHERE id=?',dateAdd(-10),oid);

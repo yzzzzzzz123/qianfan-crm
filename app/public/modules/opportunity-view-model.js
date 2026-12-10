@@ -23,7 +23,7 @@ export function selectOpportunities(S,P={}){
   if(P.from||P.to)rows=rows.filter(o=>o.created_at&&(!P.from||o.created_at.slice(0,10)>=P.from)&&(!P.to||o.created_at.slice(0,10)<=P.to));
   if(condition==='active')rows=rows.filter(o=>!closed(o.stage));
   else if(condition==='won')rows=rows.filter(o=>won(o.stage));
-  else if(condition==='today')rows=rows.filter(o=>!closed(o.stage)&&(!!o.follow_date&&o.follow_date<=S.today||P.followupScope&&o.risk?.level&&o.risk.level!=='normal'));
+  else if(condition==='today')rows=rows.filter(o=>o.stage==='搁置'?!!o.follow_date&&o.follow_date<=S.today:!closed(o.stage)&&(!!o.follow_date&&o.follow_date<=S.today||P.followupScope&&o.risk?.level&&o.risk.level!=='normal'));
   else if(condition==='risk')rows=rows.filter(o=>!closed(o.stage)&&o.risk?.level&&o.risk.level!=='normal');
   if(ledger)return rows;
   const severity=o=>({critical:0,warning:1,attention:2,normal:3}[o.risk?.level]??3);

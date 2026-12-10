@@ -26,6 +26,7 @@ export function prepareCatalogMutation(ctx){
   assert(Array.isArray(b.product_ids)&&b.product_ids.length<=30,'产品选择数量无效');const ids=[...new Set(b.product_ids.map(Number))];
   const original=method==='PATCH'?JSON.parse(one(db,'SELECT catalog_product_ids FROM opportunities WHERE id=?',Number(path.split('/').pop()))?.catalog_product_ids||'[]'):[];
   assert(ids.every(id=>one(db,'SELECT id FROM product_catalog WHERE id=? AND active=1',id)||original.includes(id)),'请选择有效产品');delete b.product_ids;
+  ctx.opportunityProductIds=ids;
   after=result=>ctx.update('opportunities',result.id||Number(path.split('/').pop()),{catalog_product_ids:JSON.stringify(ids)});
  }
  const contractWrite=path==='/api/contracts'&&method==='POST'||/^\/api\/contracts\/\d+$/.test(path)&&method==='PATCH';

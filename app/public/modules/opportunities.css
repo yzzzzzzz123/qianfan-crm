@@ -184,3 +184,20 @@
 [data-activity-plan-preview] dt{font-size:10px;color:var(--muted);margin-bottom:6px}
 [data-activity-plan-preview] dd{margin:0;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:700px){.activity-plan-panel{padding:12px}.activity-plan-check{font-size:12px}.activity-plan-note{font-size:10px}[data-activity-plan-preview]>dl{grid-template-columns:1fr}}
+
+.opportunity-form-section{min-width:0;margin:0;border:1px solid var(--line);border-radius:8px;padding:12px 14px 14px}
+.opportunity-form-section>legend{padding:0 6px;color:var(--ink);font-size:13px;font-weight:650}
+.opportunity-form-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px;align-items:start}
+.opportunity-form-fields>.field{min-width:0}.opportunity-form-fields textarea{min-height:68px}
+.opportunity-form-fields>.catalog-choices{margin:0;padding:10px;border:0;background:#f8fafc;border-radius:6px;min-width:0}
+.opportunity-form-fields>.catalog-choices>legend{font-size:12px;color:var(--secondary)}
+.opportunity-readiness{border-radius:7px;background:#f1f6fd;padding:9px 12px;color:var(--sail-deep);font-size:12px;line-height:1.7}
+.opportunity-readiness[hidden],.opportunity-entry-form [hidden]{display:none!important}
+.opportunity-derived-amount{display:block;margin-top:7px;padding:10px 11px;min-height:42px;border-radius:7px;background:#f4f7fb;color:var(--secondary);font-variant-numeric:tabular-nums}
+.opportunity-new-contact{padding:8px 10px;background:#f8fafc;border-radius:6px;min-width:0}.opportunity-new-contact>summary{font-size:12px;color:var(--sail-deep);cursor:pointer}.opportunity-new-contact[open]>.opportunity-form-fields{margin:10px 0}
+.opportunity-correction{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--secondary)}
+.opportunity-entry-form>.form-grid{gap:14px}.opportunity-entry-form .opportunity-lost-reason{min-width:0}
+@media(max-width:700px){.opportunity-form-fields{grid-template-columns:minmax(0,1fr)}.opportunity-form-section{padding:10px}.opportunity-entry-form .catalog-choice-list{display:grid;grid-template-columns:1fr}.opportunity-new-contact{padding:10px}}
+
+.opportunity-commercial-details>summary{font-size:12px;color:var(--sail-deep);cursor:pointer;padding:5px 0}.opportunity-commercial-details[open]>.opportunity-form-fields{margin-top:12px}
+.opportunity-form-section .catalog-choices input[type=search]{width:100%;max-width:340px;padding:7px 9px;border:1px solid var(--line-strong);border-radius:6px;font:inherit;background:var(--sheet)}

@@ -210,7 +210,7 @@ test('AI可补已有合同分类并有原因移交负责人，历史未知值不
 
 test('AI修改商机关联客户复用后端限制，已有合同不得换客户',async t=>{
   const ai=provider(),f=await fixture(t,{aiProvider:ai}),actor=await f.login(1);
-  const created=await f.request('/opportunities',{actor,method:'POST',body:opportunity('可核对客户归属的商机')});assert.equal(created.status,200);const id=created.body.id;
+  const created=await f.request('/opportunities',{actor,method:'POST',body:{...opportunity('可核对客户归属的商机'),requirement_summary:'核对项目实际采购范围'}});assert.equal(created.status,200);const id=created.body.id;
   let batch=await receive(f,actor,ai,[op('opportunity',{customer_id:2},{action:'update',target_id:id})]);assert.deepEqual(batch.errors,[]);assert.equal((await confirm(f,actor,batch)).status,200);assert.equal(one(f.db,'SELECT customer_id FROM opportunities WHERE id=?',id).customer_id,2);
   const contract=await f.request('/contracts',{actor,method:'POST',body:{opportunity_id:id,name:'锁定关联合同',sign_date:today(),items:[{name:'服务',kind:'实施',amount:100}]}});assert.equal(contract.status,200);
   batch=await receive(f,actor,ai,[op('opportunity',{customer_id:1},{action:'update',target_id:id})]);assert.ok(batch.errors.some(e=>/已有关联合同/.test(e.message)));assert.equal((await confirm(f,actor,batch)).status,422);assert.equal(one(f.db,'SELECT customer_id FROM opportunities WHERE id=?',id).customer_id,2);

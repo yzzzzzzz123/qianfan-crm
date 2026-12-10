@@ -16,18 +16,18 @@ async function fresh(f,actor){
 
 test('普通相邻推进可保存，跨级回退及搁置须原因并原子保留阶段历史',async t=>{
   const f=await fixture(t),sales=await f.login(2),id=await fresh(f,sales);
-  const first=await patch(f,sales,id,{stage:'需求'});assert.equal(first.status,200);
+  const first=await patch(f,sales,id,{stage:'需求',reason:'已确认需求范围'});assert.equal(first.status,200);
   let before=current(f,id),history=count(f,'stage_history');
   const skipped=await patch(f,sales,id,{stage:'商务',next_action:'不应保存'});
   assert.equal(skipped.status,400);assert.equal(current(f,id).stage,'需求');
   assert.equal(current(f,id).next_action,before.next_action);assert.equal(count(f,'stage_history'),history);
   const reason='客户已完成验证并确认进入采购谈判';
-  assert.equal((await patch(f,sales,id,{stage:'商务',reason})).status,200);
+  assert.equal((await patch(f,sales,id,{stage:'商务',reason,primary_contact_name:'隔离采购对接人',primary_contact_phone:'13700000001',commercial_basis:'已沟通并核对预算',expected_date:dateAdd(5)})).status,200);
   assert.equal((await patch(f,sales,id,{stage:'线索'})).status,400);
   assert.equal((await patch(f,sales,id,{stage:'搁置'})).status,400);
   assert.equal((await patch(f,sales,id,{stage:'搁置',reason:'客户预算窗口延期',next_action:'预算恢复后复查',follow_date:dateAdd(14)})).status,200);
   assert.equal(current(f,id).stage,'搁置');
-  assert.equal((await patch(f,sales,id,{stage:'需求'})).status,200,'搁置恢复可继续推进');
+  assert.equal((await patch(f,sales,id,{stage:'需求',reason:'已确认需求范围'})).status,200,'搁置恢复可继续推进');
   assert.equal(current(f,id).next_action,'预算恢复后复查');
   const audit=JSON.parse(one(f.db,"SELECT detail FROM audit WHERE action='更新商机' AND entity_id=? ORDER BY id DESC",id).detail);
   assert.equal(audit.before.stage,'搁置');assert.equal(audit.after.stage,'需求');
@@ -74,16 +74,14 @@ test('今天的跟进沿用计划更新，显式false可只记沟通，同日事
   assert.match(one(f.db,'SELECT summary FROM activities WHERE id=?',first.body.id).summary,/补充同日沟通证据/);
 });
 
-test('历史沟通显式更新须确认与最新计划，可明确清空字段且保留审计',async t=>{
+test('历史沟通显式更新须确认与最新计划，拒绝清空进行中行动安排',async t=>{
   const f=await fixture(t),sales=await f.login(2),id=await fresh(f,sales),before=current(f,id),events=count(f,'activity_events');
   const body=activity(id,{activity_date:dateAdd(-5),action:'',follow_date:null,update_plan:true,expected_plan:plan(before)});
   assert.equal((await f.request('/activities',{actor:sales,method:'POST',body})).status,400);
   assert.equal(count(f,'activity_events'),events);
   const result=await f.request('/activities',{actor:sales,method:'POST',body:{...body,plan_confirmed:true}});
-  assert.equal(result.status,200);assert.equal(result.body.plan_updated,true);
-  assert.equal(current(f,id).next_action,'');assert.equal(current(f,id).follow_date,null);
-  const audit=JSON.parse(one(f.db,"SELECT detail FROM audit WHERE entity='opportunity' AND entity_id=? AND action='记录跟进' ORDER BY id DESC",id).detail);
-  assert.equal(audit.plan.before.next_action,before.next_action);assert.equal(audit.plan.after.next_action,'');assert.equal(audit.plan.explicit,true);
+  assert.equal(result.status,400);assert.equal(count(f,'activity_events'),events);
+  assert.equal(current(f,id).next_action,before.next_action);assert.equal(current(f,id).follow_date,before.follow_date);
 });
 
 test('旧计划快照并发提交被拒绝，跟进内容和逐次事件均不部分写入',async t=>{

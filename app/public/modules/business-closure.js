@@ -1,3 +1,4 @@
+import {procurementEstimate} from './opportunity-readiness.js';
 import {esc,plainMoney,dateLabel,actionButton as button,input,select,textarea,formShell,empty} from '../ui.js';
 import {canManageContract} from './contract-access.js';
 
@@ -15,8 +16,8 @@ export function closureForm(S,type,id,entity='opportunity') {
   }
   if(type==='followup-opportunity'){
     const o=S.opportunities.find(o=>o.id===Number(id));if(!o)return empty('商机不存在');
-    const remaining=Math.max(0,(o.initial_amount||0)-(o.signed_summary?.amount||0));
-    return formShell('建立后续采购商机','已签部分保留赢单，后续采购继续安排预计签约和行动计划。',select('decision','核对结果',[['create','有后续采购，建立关联商机'],['no-followup','实际折让或无需后续采购']],'create')+textarea('reason','核对说明','',true)+input('name','后续商机名称',o.name+' 后续采购')+input('amount','后续预计金额（元）',remaining?remaining/100:'','number',true,'min="0.01" step="0.01"')+input('product_amount','其中产品金额（元）',Math.max(0,(o.forecast_product_amount||0)-(o.signed_summary?.product_amount||0))/100,'number',true,'min="0" step="0.01"')+input('expected_date','预计签约日',o.expected_date||S.today,'date')+input('follow_date','下次跟进日',S.today,'date')+textarea('next_action','下一步动作','确认后续采购范围与签约时间',true),type,id,'建立后续商机');
+    const remaining=Math.max(0,(procurementEstimate(o)||0)-(o.signed_summary?.amount||0));
+    return formShell('建立后续采购商机','同一采购延续不重复计新增漏斗绩效；折让或取消范围可登记无需后续采购。',select('decision','核对结果',[['create','有后续采购，建立关联商机'],['no-followup','实际折让或无需后续采购']],'create')+textarea('reason','核对说明','',true)+textarea('requirement_summary','后续采购范围',o.requirement_summary||'',true)+input('name','后续商机名称',o.name+' 后续采购')+input('amount','后续预计金额（元）',remaining?remaining/100:'','number',true,'min="0.01" step="0.01"')+input('product_amount','其中产品金额（元）',Math.max(0,(o.forecast_product_amount||0)-(o.signed_summary?.product_amount||0))/100,'number',true,'min="0" step="0.01"')+input('expected_date','预计签约日',o.expected_date||S.today,'date')+input('follow_date','下次跟进日',S.today,'date')+textarea('next_action','下一步动作','确认后续采购范围与签约时间',true),type,id,'建立后续商机');
   }
   if(type==='contract-renewal'){
     const c=S.contracts.find(c=>c.id===Number(id));if(!canManageContract(S,c))return empty('无权处理此合同');
@@ -36,7 +37,7 @@ export function closureForm(S,type,id,entity='opportunity') {
 
 export function opportunityClosure(S,o) {
   if(o.stage!=='赢单')return '';
-  const child=S.opportunities.find(r=>r.parent_opportunity_id===o.id),remaining=Math.max(0,(o.initial_amount||0)-(o.signed_summary?.amount||0));
+  const child=S.opportunities.find(r=>r.parent_opportunity_id===o.id),remaining=Math.max(0,(procurementEstimate(o)||0)-(o.signed_summary?.amount||0));
   if(child)return `<div class="workflow-notice closure-note">后续采购 ${button(child.name,'opportunity',child.id,'ghost')}</div>`;
   if(o.remainder_resolved_at)return `<p class="workflow-notice">剩余预估已核对：${esc(o.remainder_resolution)}</p>`;
   if(!remaining||!['admin','sales'].includes(S.actor.role)||S.actor.role==='sales'&&o.owner_id!==S.actor.id)return '';
@@ -45,8 +46,8 @@ export function opportunityClosure(S,o) {
 
 export function businessTaskPanel(S) {
   const tasks=S.business_tasks||[];
-  const outstanding=(S.opportunities||[]).filter(o=>o.stage==='赢单'&&!o.remainder_resolved_at&&(o.initial_amount||0)>(o.signed_summary?.amount||0)&&!S.opportunities.some(child=>child.parent_opportunity_id===o.id));
-  const followups=outstanding.length?`<section class="panel business-task-panel"><h2>后续采购待核对 <small>${outstanding.length} 项</small></h2>${outstanding.map(o=>`<article class="business-task-row"><div><strong>${esc(o.name)}</strong><p>原预计与已签差额 ${plainMoney(o.initial_amount-(o.signed_summary?.amount||0))}，请核对后续采购或实际折让。</p></div>${button('查看商机','opportunity',o.id,'secondary')}</article>`).join('')}</section>`:'';
+  const outstanding=(S.opportunities||[]).filter(o=>o.stage==='赢单'&&!o.remainder_resolved_at&&(procurementEstimate(o)||0)>(o.signed_summary?.amount||0)&&!S.opportunities.some(child=>child.parent_opportunity_id===o.id));
+  const followups=outstanding.length?`<section class="panel business-task-panel"><h2>后续采购待核对 <small>${outstanding.length} 项</small></h2>${outstanding.map(o=>`<article class="business-task-row"><div><strong>${esc(o.name)}</strong><p>原预计与已签差额 ${plainMoney(procurementEstimate(o)-(o.signed_summary?.amount||0))}，请核对后续采购或实际折让。</p></div>${button('查看商机','opportunity',o.id,'secondary')}</article>`).join('')}</section>`:'';
   if(!tasks.length)return followups;
   const render=t=>`<article class="business-task-row"><div><strong>${esc(t.summary)}</strong><p>${esc(t.assigned_name)} · ${esc(dateLabel(t.due_date))}${t.status==='open'&&t.due_date<S.today?' · 已逾期':''}</p>${t.result?`<p>${esc(t.result)}</p>`:''}</div><div>${button('查看原单',t.entity,t.entity_id,'ghost')}${button(t.status==='done'?'重新处理':'登记结果','business-task-result',t.id,'secondary')}</div></article>`;
   const pending=tasks.filter(t=>t.status==='open'),done=tasks.filter(t=>t.status==='done');

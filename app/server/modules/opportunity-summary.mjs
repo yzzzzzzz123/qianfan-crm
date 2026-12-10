@@ -20,12 +20,13 @@ export function signedOpportunitySummary(opportunityId,contracts){
 }
 
 export function opportunityForecast(opportunity){
-  const value=won(opportunity.stage)?opportunity.initial_amount:opportunity.amount;
+  const value=won(opportunity.stage)?opportunity.signing_estimate_amount??opportunity.initial_amount:opportunity.amount;
   const amount=money(value)?value:null;
-  const product=amount!==null&&money(opportunity.product_amount)&&opportunity.product_amount<=amount?opportunity.product_amount:null;
+  const productValue=won(opportunity.stage)?opportunity.signing_estimate_product_amount??opportunity.product_amount:opportunity.product_amount;
+  const product=amount!==null&&money(productValue)&&productValue<=amount?productValue:null;
   return {forecast_amount:amount,forecast_product_amount:product,
     forecast_service_amount:amount!==null&&product!==null?amount-product:null,
-    forecast_source:amount===null?'unknown':won(opportunity.stage)?'initial_snapshot':'current_estimate',
+    forecast_source:amount===null?'unknown':won(opportunity.stage)?opportunity.signing_estimate_amount!=null?'signing_snapshot':'initial_snapshot':'current_estimate',
     forecast_product_source:product===null?'unknown':'stored_estimate'};
 }
 

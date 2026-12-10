@@ -162,6 +162,7 @@ export function createService(
     handleSetup,
     handleAIImports,
   ];
+  let intakeMutationDepth=0;
   function mutate(path, method, b, actor, minutesPrepared) {
     if(path==='/api/minutes/personal/import'&&method==='POST')return minutes.mutate(actor,'personal-import',null,b,minutesPrepared);
     const minutesRoute=path.match(/^\/api\/minutes\/(start|authorizations\/([a-f0-9-]{36})\/(confirm|cancel|retry)|sources\/([a-f0-9-]{36})\/(disconnect)|records\/(\d+)\/(association|refresh|speaker-insights|quality|transcript))$/);
@@ -192,10 +193,13 @@ export function createService(
       companyProfiles,
       salesMap,
       winReports,
+      legacyOpportunityInput:intakeMutationDepth>0,
     };
     const catalogAfter=prepareCatalogMutation(context);
     for (const handleModule of handlers) {
-      const result = handleModule(context);
+      let result;
+      if(handleModule===handleAIImports)intakeMutationDepth++;
+      try{result=handleModule(context);}finally{if(handleModule===handleAIImports)intakeMutationDepth--;}
       if (result !== undefined) {catalogAfter(result);return result;}
     }
     throw new AppError("接口不存在", 404);
@@ -461,7 +465,12 @@ export function createService(
       }
       if(path.startsWith('/api/minutes/'))recheck();
       const closedInputs=closedSalesInputs(db,actor,commissionPreview,getRules);
-      const result = intake ? (intake.existingId?{id:intake.existingId,message:'相同资料已有接收记录，未重复调用AI或写入业务'}:saveIntake({db,insert,update,actor,admin,scoped,audit,state,mutate,getRules},b,intake)) : mutate(path, method, b, actor,minutesPrepared);
+      let result;
+      if(intake){
+        intakeMutationDepth++;
+        try{result=intake.existingId?{id:intake.existingId,message:'相同资料已有接收记录，未重复调用AI或写入业务'}:saveIntake({db,insert,update,actor,admin,scoped,audit,state,mutate,getRules},b,intake);}
+        finally{intakeMutationDepth--;}
+      }else result=mutate(path,method,b,actor,minutesPrepared);
       assertClosedSalesInputs(db,actor,closedInputs,commissionPreview,getRules);
       run(
         db,

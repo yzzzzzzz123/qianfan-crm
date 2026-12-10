@@ -103,11 +103,11 @@ test('同一商机同日报价修订仅计一次，历史版本仍在计分依�
 test('后续商机保留父机会并重试复用，搁置复查进入工作台，实际折让可结案',async t=>{
   const f=await setup(t),o=(await f.post('/opportunities',opp(1,{product_amount:0}))).id;
   await f.create([{name:'定开',kind:'定开',amount:30000,margin:30000}],{opportunity_id:o});
-  const body={name:'后续七万元采购',amount:70000,product_amount:0,expected_date:'2026-12-10',follow_date:'2026-11-26',next_action:'确认后续范围'};
+  const body={name:'后续七万元采购',amount:70000,product_amount:0,expected_date:'2026-12-10',follow_date:'2026-11-26',next_action:'确认后续范围',requirement_summary:'原采购剩余范围继续确认'};
   const next=await f.post('/opportunities/'+o+'/followup-opportunity',body);
   assert.equal((await f.post('/opportunities/'+o+'/followup-opportunity',body)).id,next.id);
   assert.equal((await f.state()).opportunities.find(row=>row.id===next.id).parent_opportunity_id,o);
-  const paused=(await f.post('/opportunities',opp(1,{stage:'搁置',follow_date:'2026-11-24'}))).id;
+  const paused=(await f.post('/opportunities',opp(1,{owner_id:2,stage:'搁置',reason:'历史暂停资料补录',data_correction:true,follow_date:'2026-11-24'}),{actor:f.admin})).id;
   assert.ok(workbenchModel(await f.state()).tasks.some(t=>t.id===paused&&t.reason.includes('复查')));
 });
 
@@ -134,7 +134,7 @@ test('过期未处理续费保留在客户资产，处理结果关联新合同�
   await f.post('/contracts/'+id+'/renewal-resolution',{resolution:'renewed',contract_id:next,reason:'已续签并核对新合同'});
   s=await f.state();assert.equal(s.contracts.find(c=>c.id===id).renewal_contract_id,next);
   const o=(await f.post('/opportunities',opp(1))).id;
-  await f.post('/opportunities/'+o,{stage:'需求'},{method:'PATCH'});
+  await f.post('/opportunities/'+o,{stage:'需求',reason:'确认需求进入下一步'},{method:'PATCH'});
   const transitions=transitionData(await f.state(),{from:'2026-11-25',to:'2026-11-25'});
   assert.ok(transitions.some(g=>g.from==='线索'&&g.to==='需求'&&g.rows.some(r=>r.opportunity.id===o)));
 });

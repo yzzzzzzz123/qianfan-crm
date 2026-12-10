@@ -6,13 +6,15 @@ function currentPlan(o){
   return {next_action:o.next_action??'',follow_date:o.follow_date||null,updated_at:o.updated_at};
 }
 
-function activityPlanUpdate(actor,o,b,date,action,follow){
+function activityPlanUpdate(actor,o,b,date,action,follow,legacy=false){
   if(Object.hasOwn(b,'update_plan'))assert(typeof b.update_plan==='boolean','请选择是否同步当前行动计划');
   const permitted=actor.role==='admin'||actor.role==='sales'&&Number(o.owner_id)===Number(actor.id);
   const explicit=b.update_plan===true;
-  const requested=b.update_plan??(date===today()&&permitted);
+  const closed=['赢单','输单'].includes(o.stage);
+  const requested=b.update_plan??(date===today()&&permitted&&!closed);
   if(!requested)return {};
   assert(permitted,'仅商机负责人或管理员可以更新当前行动计划',403);
+  assert(!closed||legacy,'已结束商机仅记录沟通，当前计划请在合同或新商机中安排');
   if(explicit){
     assert(b.plan_confirmed===true,'请明确核对是否更新当前行动计划');
     const expected=b.expected_plan,latest=currentPlan(o);
@@ -25,6 +27,12 @@ function activityPlanUpdate(actor,o,b,date,action,follow){
   const row={};
   if(explicit?Object.hasOwn(b,'action'):!!action)row.next_action=action;
   if(explicit?Object.hasOwn(b,'follow_date'):!!follow)row.follow_date=follow;
+  if(explicit&&!legacy){
+    const merged={...o,...row};
+    text(merged.next_action,'下一步动作／恢复条件',500);
+    assert(merged.follow_date,'请填写下次跟进／复查日期');
+    assert(merged.follow_date>=today(),'更新当前计划时，请选择今天或之后的跟进日期；仅补录沟通可取消同步计划');
+  }
   return row;
 }
 
@@ -38,7 +46,7 @@ export function recordActivity(ctx,b) {
   assert(date<=today(),'跟进日期不能晚于今天');
   const action=text(b.action||'','下一步动作',500,false);
   const follow=validDate(b.follow_date,'下次跟进日期',true);
-  const plan=activityPlanUpdate(actor,o,b,date,action,follow);
+  const plan=activityPlanUpdate(actor,o,b,date,action,follow,ctx.legacyOpportunityInput);
   const existing=one(db,"SELECT * FROM activities WHERE opportunity_id=? AND user_id=? AND activity_date=? AND activity_type!='系统' AND minutes_record_id IS NULL ORDER BY id LIMIT 1",o.id,actor.id,date);
   let id;
   if(existing) {

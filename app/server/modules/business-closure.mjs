@@ -132,8 +132,8 @@ export function handleBusinessClosure(ctx) {
     }
     const signed=one(db,"SELECT COALESCE(SUM(amount),0) n FROM contracts WHERE opportunity_id=? AND terminated_at IS NULL AND retired_at IS NULL AND lifecycle!='草稿'",o.id).n;
     const amount=cents(b.amount,'后续预计金额');assert(amount>0,'请填写后续采购金额');
-    const created=ctx.mutate('/api/opportunities','POST',{customer_id:o.customer_id,owner_id:o.owner_id,name:text(b.name||o.name+' 后续采购','后续商机名称',160),amount:amount/100,product_amount:b.product_amount||0,sale_type:o.sale_type,order_type:o.order_type,stage:'需求',expected_date:validDate(b.expected_date,'预计签约日'),next_action:text(b.next_action,'下一步动作',500),follow_date:validDate(b.follow_date,'下次跟进日')},actor);
-    update('opportunities',created.id,{parent_opportunity_id:o.id});
+    const created=ctx.mutate('/api/opportunities','POST',{customer_id:o.customer_id,owner_id:o.owner_id,name:text(b.name||o.name+' 后续采购','后续商机名称',160),amount:amount/100,product_amount:b.product_amount||0,sale_type:o.sale_type,order_type:o.order_type,stage:'需求',requirement_summary:b.requirement_summary||o.requirement_summary||text(b.reason,'后续采购范围说明',3000),primary_contact_id:o.primary_contact_id,product_ids:JSON.parse(o.catalog_product_ids||'[]'),expected_date:validDate(b.expected_date,'预计签约日'),next_action:text(b.next_action,'下一步动作',500),follow_date:validDate(b.follow_date,'下次跟进日')},actor);
+    update('opportunities',created.id,{parent_opportunity_id:o.id,procurement_relation:'continuation'});
     audit(actor,'拆分后续采购商机','opportunity',o.id,{followup_id:created.id,original_estimate:o.initial_amount,signed,remaining:amount});
     return created;
   }

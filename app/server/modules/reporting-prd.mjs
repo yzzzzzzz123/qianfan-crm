@@ -101,8 +101,8 @@ export function buildState(context,actor) {
     const currentQuote=quotesById.get(currentQuotes.get(o.id));
     const keyStale=contacts.some(p=>['决策人','影响者'].includes(p.role)&&p.last_contact&&elapsed(p.last_contact)>=rules.contact_days);
     const management=opportunityDiagnostics(o,status,{asOf:today(),rules,inactive,currentQuote,keyContactStale:keyStale});
-    const result={...o,...opportunityForecast({...o,...(isPm?{initial_amount:undefined}:{})}),...management,current_quote_id:isPm?null:currentQuote?.id||null,code:o.reference||(importedSources.opportunities.get(o.id)?.source_reference_missing?'编号待补充':code('SJ',o.id,o.created_at)),last_interaction:activity?.activity_date||null,inactive_days:inactive,aiAnalysis:{kind:'rules',nextActions:[rules.sop[o.stage],o.next_action].filter(Boolean),risks:[...management.risk_reasons],pricingTrigger:o.stage==='方案'&&!!activity,keyPersonInsights:contacts.some(p=>p.role==='决策人')?'已登记决策人，请核对近期触达情况':'尚未登记决策人，建议补齐决策链'}};
-    if(isPm) {delete result.initial_amount;}
+    const result={...o,...opportunityForecast({...o,...(isPm?{initial_amount:undefined,signing_estimate_amount:undefined,signing_estimate_product_amount:undefined}:{})}),...management,current_quote_id:isPm?null:currentQuote?.id||null,code:o.reference||(importedSources.opportunities.get(o.id)?.source_reference_missing?'编号待补充':code('SJ',o.id,o.created_at)),last_interaction:activity?.activity_date||null,inactive_days:inactive,aiAnalysis:{kind:'rules',nextActions:[rules.sop[o.stage],o.next_action].filter(Boolean),risks:[...management.risk_reasons],pricingTrigger:o.stage==='方案'&&!!activity,keyPersonInsights:contacts.some(p=>p.role==='决策人')?'已登记决策人，请核对近期触达情况':'尚未登记决策人，建议补齐决策链'}};
+    if(isPm) {delete result.initial_amount;delete result.signing_estimate_amount;delete result.signing_estimate_product_amount;delete result.commercial_basis;}
     return {...result,...(!o.owner_id&&importedSources.opportunities.has(o.id)?{owner_label:importedSources.opportunities.get(o.id).sales_names.join('、')}:{}),sources:sources('opportunity',o.id),can_read_sources:true};
   });
   const pmCustomers=new Set(visibleOpps.map(o=>o.customer_id));

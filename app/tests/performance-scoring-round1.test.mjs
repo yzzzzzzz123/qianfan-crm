@@ -53,7 +53,7 @@ test('修改销售类型同步重算未锁绩效，续费零分依据对管理�
   run(f.db,"UPDATE opportunities SET owner_id=2,created_at='2025-10-02T00:00:00Z',sale_type='新签自建',initial_amount=2000000 WHERE id=1");
   const before=performance(f),beforeEntry=before.score_ledger.find(x=>x.kind==='opportunity'&&x.source_id===1);
   assert.equal(beforeEntry.points,2);assert.equal(beforeEntry.counted,true);
-  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'续费'}})).status,200);
+  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'续费',reason:'修正续费归类'}})).status,200);
   for(const actor of [f.admin,f.sales]){
     const state=(await f.request('/state?month='+month,{actor})).body,p=state.performance.find(x=>x.user_id===2),row=p.score_ledger.find(x=>x.kind==='opportunity'&&x.source_id===1);
     assert.equal(row.counted,false);assert.equal(row.points,0);assert.equal(row.sale_type,'续费');assert.match(row.reason,/续费/);
@@ -62,12 +62,12 @@ test('修改销售类型同步重算未锁绩效，续费零分依据对管理�
     assert.match(renderPage(state,{view:'performance'}),/续费商机不计入新增漏斗绩效分/);
     if(actor===f.admin)assert.match(formContent(state,'performance-rules'),/销售类型为“续费”的商机不计入新增漏斗绩效分/);
   }
-  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'增购'}})).status,200);
+  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'增购',reason:'修正增购归类'}})).status,200);
   assert.equal(performance(f).process.raw,before.process.raw);
   assert.equal((await f.request('/performance/review',{actor:f.admin,method:'POST',body:{user_id:2,month,status:'confirmed'}})).status,200);
   const frozen=one(f.db,'SELECT snapshot FROM performance_reviews WHERE user_id=2 AND month=?',month).snapshot;
   assert.equal(JSON.parse(frozen).funnel_renewals_excluded,true);
-  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'续费'}})).status,200);
+  assert.equal((await f.request('/opportunities/1',{actor:f.admin,method:'PATCH',body:{sale_type:'续费',reason:'修正续费归类'}})).status,200);
   assert.equal(one(f.db,'SELECT snapshot FROM performance_reviews WHERE user_id=2 AND month=?',month).snapshot,frozen);
   assert.equal(performance(f).process.raw,before.process.raw);
   assert.equal(performance(f).score_ledger.find(x=>x.kind==='opportunity'&&x.source_id===1).sale_type,'增购');

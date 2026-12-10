@@ -1,3 +1,4 @@
+import {migrateOpportunityWorkflow} from './opportunity-workflow-schema.mjs';
 import {migrateProductCatalog} from './product-catalog-schema.mjs';
 import {migrateCommissionMarginReviews} from './commission-margin-schema.mjs';
 import {migrateSalesMap} from './sales-map-schema.mjs';
@@ -141,6 +142,7 @@ export function openDatabase(filename) {
   migrateSalesMap(db);
   migrateProductCatalog(db);
   migrateCommissionMarginReviews(db);
+  migrateOpportunityWorkflow(db);
   return db;
   } catch(error) {db.close();throw error;}
 }

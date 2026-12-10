@@ -176,3 +176,5 @@
 @media(max-width:600px){.commission-month-controls{padding:14px}.commission-month-actions{width:100%}.commission-month-history > div{flex-direction:column;gap:6px}}
 
 .commission-toolbar-closure {display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;}
+
+.commission-period-loading{padding:28px 24px;min-height:170px}.commission-period-loading h3{font-size:17px;color:var(--ink);margin:0 0 12px}.commission-period-loading p{color:var(--secondary);font-size:13px;line-height:1.8}

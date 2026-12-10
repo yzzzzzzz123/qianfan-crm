@@ -10,8 +10,8 @@ test('商机界面使用真实表业务字段，空分类与未知销售不猜�
   const form=formContent(S,'opportunity','');
   for(const field of ['name','owner_id','amount','product_amount','sale_type','order_type','expected_date','collaborator_pm'])assert.match(form,new RegExp(`name="${field}"`),field);
   assert.doesNotMatch(form,/name="(?:est_margin|product_type|source|nature|products|deal_type)"/);
-  assert.match(form,/name="sale_type" required/);assert.match(form,/name="order_type" required/);
-  assert.match(form,/预计产品金额（元）/);assert.match(form,/<input[^>]*name="product_amount"[^>]*required/);
+  assert.match(form,/name="sale_type" required/);assert.match(form,/<legend>成交信息<\/legend>[\s\S]*name="order_type"/);
+  assert.match(form,/其中产品金额（元）/);assert.match(form,/<input[^>]*name="product_amount"[^>]*required/);
   assert.match(form,/<input[^>]*name="product_amount"[^>]*value=""/);
   assert.doesNotMatch(form,/<option value="赢单"/);
   const o={...S.opportunities[0],owner_id:null,product_amount:null,forecast_product_amount:null,sale_type:null,order_type:null};

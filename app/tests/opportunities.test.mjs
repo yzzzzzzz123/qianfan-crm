@@ -11,7 +11,7 @@ test("M03-A01 推进阶段留里程碑，输单原因必填且结束后不可直
       await f.request("/opportunities/8", {
         actor,
         method: "PATCH",
-        body: { stage: "需求" },
+        body: { stage: "需求", requirement_summary: "核对采购需求", reason: "已确认需求范围" },
       })
     ).status,
     200,
