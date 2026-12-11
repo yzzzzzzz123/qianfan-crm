@@ -1,5 +1,7 @@
 // Business meaning only. Physical columns are always inspected from the live database.
 export const tablePurposes={
+  assistant_group_reports:'四名销售在指定群的工作日早间提醒与晚报快照、补录更正依据及去重投递结果',
+  assistant_tasks:'按成员隔离的销售助手任务、草稿版本及确认入库回执',assistant_messages:'任务内销售原话、助手回复及原始附件证据',assistant_jobs:'助手异步解析队列、租约恢复及有限重试',assistant_events:'企业钉钉消息与卡片事件的幂等记录',assistant_deliveries:'个人助手消息投递队列、平台接纳凭证及不确定结果',
   commission_margin_reviews:'按成员、月份、实际到账和合同明细核定扣费后回款毛利的不可覆盖版本；不改合同原毛利，管理员注明原因',
   product_catalog:'统一标准产品、业务线、匹配别名及后续合同默认计提规则',payment_item_allocations:'每笔真实到账对合同明细的人工分配，金额为整数分',refund_item_allocations:'每笔真实退款对应原回款的逐项分配',product_rule_changes:'合同产品归属与特殊比例的不可覆盖变更依据',
   customer_locations:'客户详细地址对应的GCJ02地图核对位置、核对人及地址变化后的待核对状态',
@@ -38,6 +40,12 @@ export const commonColumnPurposes={
   key:'配置或幂等记录的唯一键',version:'版本号',
 };
 export const columnPurposes={
+  assistant_group_reports:{day:'群报所属上海时区业务日期',conversation_id:'已核对的唯一正式群openConversationId',config_hash:'群、模板及成员身份配置摘要，变化后取消旧投递',out_track_id:'同一群报稳定卡片编号，重试不生成第二张',snapshot:'真实指标、成员、事实账本及补录更正的不可变发送快照JSON',attempts:'已尝试投递次数',next_attempt_at:'明确限流后的下次投递时间，毫秒',error:'跳过、受阻、失败或结果待核对说明',message_key:'平台接纳回执标识'},
+  assistant_tasks:{channel:'网页或钉钉单聊来源',batch_id:'唯一对应的AI接收草稿',title:'销售最初描述的任务标题',error:'可向当前用户展示的处理失败说明',context:'原始资料的业务上下文JSON',result:'确认结果或服务端授权查询结果JSON',basis_hash:'关联记录与计提规则摘要，确认前重新核验',confirmed_at:'销售明确确认本版并完成入库的时间'},
+  assistant_messages:{task_id:'所属助手任务',files:'该轮原始附件名称和base64内容JSON'},
+  assistant_jobs:{task_id:'所属助手任务',attempts:'已领取的处理次数',available_at:'最早可执行时间，毫秒',lease_until:'解析任务租约截止时间，毫秒'},
+  assistant_events:{event_id:'平台稳定事件编号，与来源联合唯一',task_id:'对应助手任务，选择提示可无任务',result:'首次事件处理回执JSON'},
+  assistant_deliveries:{task_id:'对应任务，普通业务推送可为空',business_key:'同一成员及业务版本唯一投递标识',payload:'任务版本与状态或通知正文JSON',message_key:'平台返回的投递标识，仅表示平台接纳',error:'投递失败或结果未知的说明'},
   commission_margin_reviews:{period:'核定的实际到账月份',sales_id:'原回款归属销售',contract_id:'来源合同',payment_id:'来源实际到账',item_id:'来源有效合同明细',version:'本笔本项核定版本',action:'set核定或restore恢复系统计算',system_margin:'核定时系统回款毛利，整数分，未知可空',margin:'管理员核定扣费后回款毛利，整数分，可为负；restore为空',source_fingerprint:'来源实际到账及合同行项的核对指纹',source_value:'核定时来源依据JSON',previous_id:'前一版核定编号',reason:'管理员必填核定依据',created_by:'核定管理员',created_at:'核定时间'},
   customer_locations:{matched_address:'位置核对时客户详细地址的快照，地址变化后旧点失效',longitude:'高德GCJ02经度',latitude:'高德GCJ02纬度',coordinate_type:'坐标口径固定gcj02',poi_name:'经核对的地图地点名称',poi_id:'高德地点编号，手工选点可为空',precision:'高德匹配精度或人工点选说明',verified_by:'实际核对地图位置的业务成员',verified_at:'核对时间',state:'confirmed已核对或needs_review地址变化待重新核对'},
   commission_month_closures:{sales_id:'本月提成所属业务成员',period:'月度提成月份YYYY-MM',action:'confirm首次确认、adjust管理员金额调整或recalculate重新核算',snapshot:'该版本个人及团队提成、到账和计算依据快照',total:'个人与团队管理提成合计，整数分',source_fingerprint:'核对时实时计算依据的校验指纹',created_by:'实际确认或调整的成员'},
@@ -81,7 +89,7 @@ export const columnPurposes={
   ding_identities:{union_id:'已核验企业钉钉unionId唯一绑定'},
   sessions:{token:'会话令牌的不可逆哈希；不存浏览器明文令牌',csrf:'写操作CSRF校验值',expires:'会话过期毫秒时间',auth_method:'钉钉登录或显式隔离演示登录'},
   settings:{value:'公司模板或业务规则JSON'},
-  ai_import_batches:{source_hash:'同一用户同一批来源去重哈希',state:'草稿/已确认/已取消',questions:'AI需用户补充的问题',operations:'按固定字段生成的结构化操作提案',errors:'服务端规范校验结果',model:'实际识别模型',usage:'实际调用用量记录',source_text:'用户上传时的文字说明',base_revision:'识别时业务数据版本，确认前复核',version:'同一接收批次修订版本',confirmed_at:'用户明确确认入库时间',result:'事务实际写入的记录、模块、主键及回执',source_context:'补充资料时保留原文件及提案上下文',source_role:'识别时角色，用于权限变化复核'},
+  ai_import_batches:{protocol_version:'新接收资料使用当前严格业务校验；历史草稿保留原协议',assistant_task_id:'绑定助手任务，仅可从该任务按版本确认',source_hash:'同一用户同一批来源去重哈希',state:'草稿/已确认/已取消',questions:'AI需用户补充的问题',operations:'按固定字段生成的结构化操作提案',errors:'服务端规范校验结果',model:'实际识别模型',usage:'实际调用用量记录',source_text:'用户上传时的文字说明',base_revision:'识别时业务数据版本，确认前复核',version:'同一接收批次修订版本',confirmed_at:'用户明确确认入库时间',result:'事务实际写入的记录、模块、主键及回执',source_context:'补充资料时保留原文件及提案上下文',source_role:'识别时角色，用于权限变化复核'},
   ai_uploads:{batch_id:'所属AI接收批次'},
   audit:{user_id:'操作所处业务工作区成员',action:'具体审计动作',detail:'变更明细、原因、实际登录者及模拟成员证据'},
   mutations:{hash:'幂等键对应请求内容摘要',response:'首次成功写入的响应，重复请求返回同一结果'},

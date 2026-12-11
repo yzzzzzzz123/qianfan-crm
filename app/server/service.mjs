@@ -38,11 +38,15 @@ import {createSalesAdviceAI,salesAdviceSnapshot,salesAdviceResponse} from './sal
 import {createContractAnalysis} from './contract-analysis.mjs';
 import {readContractHistory} from './modules/contract-history.mjs';
 import {createWinReports,handleWinReports} from './win-reports.mjs';
+import {createSalesAssistant} from './sales-assistant.mjs';
+import {createAssistantGroupReports} from './assistant-group-reports.mjs';
+import {createAssistantDingTalk} from './assistant-dingtalk.mjs';
+import {readAssistant,handleAssistant} from './modules/assistant.mjs';
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 export function createService(
   db,
-  { demo = false, secure = false, publicOrigin = "", identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions={}, winReportOptions={}, salesMapOptions={}, deployment='local', localIdentitySwitch = false, developerIdentitySwitch = localIdentitySwitch, basePath = '/' } = {},
+  { demo = false, secure = false, publicOrigin = "", identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions={}, winReportOptions={}, salesMapOptions={}, assistantOptions={}, deployment='local', localIdentitySwitch = false, developerIdentitySwitch = localIdentitySwitch, basePath = '/' } = {},
 ) {
   const auth = createAuth(db, { demo, secure, basePath });
   const presence = createPresence(db);
@@ -142,6 +146,7 @@ export function createService(
     return value;
   };
   const handlers = [
+    context=>handleAssistant(context,assistant),
     handleCommissionMarginReviews,
     handleProducts,
     context=>salesMap.mutate(context),
@@ -162,7 +167,8 @@ export function createService(
     handleSetup,
     handleAIImports,
   ];
-  let intakeMutationDepth=0;
+  let intakeMutationDepth=0,currentIntakeDepth=0;
+  const withCurrentIntake=callback=>{currentIntakeDepth++;try{return callback();}finally{currentIntakeDepth--;}};
   function mutate(path, method, b, actor, minutesPrepared) {
     if(path==='/api/minutes/personal/import'&&method==='POST')return minutes.mutate(actor,'personal-import',null,b,minutesPrepared);
     const minutesRoute=path.match(/^\/api\/minutes\/(start|authorizations\/([a-f0-9-]{36})\/(confirm|cancel|retry)|sources\/([a-f0-9-]{36})\/(disconnect)|records\/(\d+)\/(association|refresh|speaker-insights|quality|transcript))$/);
@@ -193,7 +199,8 @@ export function createService(
       companyProfiles,
       salesMap,
       winReports,
-      legacyOpportunityInput:intakeMutationDepth>0,
+      withCurrentIntake,
+      legacyOpportunityInput:intakeMutationDepth>0&&currentIntakeDepth===0,
     };
     const catalogAfter=prepareCatalogMutation(context);
     for (const handleModule of handlers) {
@@ -204,6 +211,18 @@ export function createService(
     }
     throw new AppError("接口不存在", 404);
   }
+  const assistantEnv=demo?{}:process.env;
+  const assistantTransport=assistantOptions.transport||createAssistantDingTalk({env:assistantEnv,deployment,publicOrigin,basePath,...assistantOptions.transportOptions});
+  const assistantContext=actor=>({db,actor,insert,update,scoped,admin,owner,audit,getRules,mutate,state,withCurrentIntake});
+  const assistant=createSalesAssistant({db,ai,context:assistantContext,deployment,env:assistantEnv,transport:assistantTransport,
+    write:(operator,callback)=>{
+      const a=businessUser(operator.id);assert(a&&a.role===operator.role,'成员状态或权限已变化，请重新核对',403);
+      db.exec('SAVEPOINT assistant_write');
+      try{const closed=closedSalesInputs(db,a,commissionPreview,getRules),result=callback();assertClosedSalesInputs(db,a,closed,commissionPreview,getRules);db.exec('RELEASE assistant_write');return result;}
+      catch(error){db.exec('ROLLBACK TO assistant_write; RELEASE assistant_write');throw error;}
+    },afterCommit:()=>void winReports.kick(),...assistantOptions});
+  assistantTransport.bind?.(assistant);
+  assistant.groupReports=createAssistantGroupReports({db,getRules,transport:assistantTransport,deployment,...assistantOptions.groupOptions});
   async function handle(req, path, method, b = {}) {
     assert(!path.startsWith('/api/integrations/ppl'),'PPL在线同步已停用，客户和商机由CRM维护',410);
     assert(!path.startsWith('/api/capture/')&&!path.startsWith('/api/change-requests'),'此旧资料入口已停用，请使用AI接收或业务页面表单',410);
@@ -256,6 +275,7 @@ export function createService(
       actor={...user,_request_id:operator._request_id,...(user.id!==operator.id?{_operator_id:operator.id}:{})};
     }
     if (method === "GET") {
+      const assistantResult=readAssistant(assistant,path,new URL(req.url||path,'http://localhost').searchParams,actor);if(assistantResult)return assistantResult;
       if(path==='/api/commissions/month-details'||path==='/api/commissions/month-export'){
         const query=new URL(req.url||path,'http://localhost').searchParams;
         assert([...query.keys()].every(k=>k==='month'),'月度完整导出不接受页面筛选，请只选择月份');
@@ -468,7 +488,7 @@ export function createService(
       let result;
       if(intake){
         intakeMutationDepth++;
-        try{result=intake.existingId?{id:intake.existingId,message:'相同资料已有接收记录，未重复调用AI或写入业务'}:saveIntake({db,insert,update,actor,admin,scoped,audit,state,mutate,getRules},b,intake);}
+        try{result=intake.existingId?{id:intake.existingId,message:'相同资料已有接收记录，未重复调用AI或写入业务'}:saveIntake({db,insert,update,actor,admin,scoped,audit,state,mutate,getRules,withCurrentIntake},b,intake);}
         finally{intakeMutationDepth--;}
       }else result=mutate(path,method,b,actor,minutesPrepared);
       assertClosedSalesInputs(db,actor,closedInputs,commissionPreview,getRules);
@@ -484,6 +504,7 @@ export function createService(
     });
     body.afterCommit?.();delete body.afterCommit;
     if(!replayed){
+      if(path.startsWith('/api/assistant/')){void assistant.kick().catch(()=>{});void assistant.groupReports.tick().catch(()=>{});}
       void winReports.kick();
       const customerIds=path==='/api/customers'&&method==='POST'?[body.id]:(Array.isArray(body.result)?body.result:[]).filter(r=>r.type==='customer'&&r.action==='create').map(r=>r.id);
       if(profileWorker.automatic){
@@ -515,7 +536,7 @@ export function createService(
     }
     return { body };
   }
-  return { handle, state, minutes, companyProfileQueue, winReports };
+  return { handle, state, minutes, companyProfileQueue, winReports,assistant,assistantTransport };
   function allUsers() {return db.prepare("SELECT id,name,role,active FROM users WHERE active=1 AND business_member=1 AND developer_admin=0 ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'sales' THEN 1 ELSE 2 END,name,id").all();}
   function businessUser(id) {return one(db,'SELECT * FROM users WHERE id=? AND active=1 AND business_member=1 AND developer_admin=0',id);}
   function defaultBusinessUser() {

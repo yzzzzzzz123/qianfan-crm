@@ -11,6 +11,8 @@ export async function fixture(t, options = {}) {
   t.after(async () => {
     await app.service.minutes.shutdown();
     await app.service.winReports.shutdown();
+    await app.service.assistant.shutdown();
+    await app.service.assistant.groupReports.shutdown();
     await new Promise((r) => app.server.close(r));
     app.db.close();
   });

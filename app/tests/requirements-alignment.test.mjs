@@ -91,6 +91,6 @@ test('REQ-07 删除恢复实收保留核销关系，恢复预览在本人范围�
  assert.equal(one(f.db,"SELECT SUM(amount) amount FROM payments WHERE contract_id=? AND status='已到账'",id).amount,300000);
 });
 test('REQ-11 结构40与数据库完整性，重复迁移无破坏',async t=>{
- const f=await setup(t);assert.equal(one(f.db,'SELECT MAX(version) v FROM schema_version').v,43);
+ const f=await setup(t);assert.equal(one(f.db,'SELECT MAX(version) v FROM schema_version').v,45);
  assert.equal(one(f.db,'PRAGMA integrity_check').integrity_check,'ok');assert.deepEqual(all(f.db,'PRAGMA foreign_key_check'),[]);
 });

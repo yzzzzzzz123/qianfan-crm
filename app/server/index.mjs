@@ -26,6 +26,7 @@ export function createApp({
   minutesOptions,
   winReportOptions,
   salesMapOptions,
+  assistantOptions,
   deployment='local',
   localIdentitySwitch = false,
   developerIdentitySwitch = localIdentitySwitch,
@@ -52,7 +53,7 @@ export function createApp({
   }
   if (demo) seedDemo(db);
   if(!/^\/(?:[a-zA-Z0-9_-]+\/)*$/.test(basePath)){db.close();throw new Error('访问路径须为以斜线开头和结尾的固定路径');}
-  const service = createService(db, { demo, secure, publicOrigin, identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions, winReportOptions, salesMapOptions:{configFile:filename===':memory:'?null:path.join(path.dirname(path.resolve(filename)),'private',path.basename(filename)+'.amap.json'),...salesMapOptions}, deployment, developerIdentitySwitch, basePath });
+  const service = createService(db, { demo, secure, publicOrigin, identityProvider, aiProvider, salesAdviceProvider, companyProfileProvider, companyProfileLocalAutomation, minutesOptions, winReportOptions, assistantOptions,salesMapOptions:{configFile:filename===':memory:'?null:path.join(path.dirname(path.resolve(filename)),'private',path.basename(filename)+'.amap.json'),...salesMapOptions}, deployment, developerIdentitySwitch, basePath });
   const server = http.createServer(async (req, res) => {
     const headers = {
       "X-Content-Type-Options": "nosniff",
@@ -154,6 +155,11 @@ export function createApp({
   server.once('close',()=>{stopCompanyProfiles();});
   const stopWinReports=service.winReports.startScheduler();
   server.once('close',()=>{stopWinReports();});
+  const stopAssistant=service.assistant.start();
+  const stopGroupReports=service.assistant.groupReports.start();
+  server.once('close',()=>{stopGroupReports();void service.assistant.groupReports.shutdown();});
+  server.once('close',()=>{stopAssistant();void service.assistantTransport.stop?.();});
+  server.once('listening',()=>{void service.assistantTransport.start?.().catch(()=>{});});
   return { server, db, service };
 }
 if (
@@ -199,6 +205,8 @@ export function start({companyProfileLocalAutomation}={}) {
         await app.service.minutes.shutdown();
         await app.service.companyProfileQueue.shutdown();
         await app.service.winReports.shutdown();
+        await app.service.assistant.shutdown();
+        await app.service.assistant.groupReports.shutdown();
         app.db.close();
         process.exit(0);
       }),

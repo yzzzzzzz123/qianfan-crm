@@ -16,12 +16,13 @@ const revision=db=>one(db,'SELECT revision FROM workspace_revision WHERE id=1').
 export function intakeCatalog(state) {
   const commissionFields=['period','threshold','low_rate','high_rate','manager_id','unlock_by_payment','sales_policy'];
   const rules={...state.rules,commission:Object.fromEntries(Object.entries(state.rules.commission||{}).filter(([key])=>commissionFields.includes(key)))};
-  return {today:state.today,actor:{name:state.actor.name,role:state.actor.role},records:{
+  return {today:state.today,actor:{id:state.actor.id,name:state.actor.name,role:state.actor.role},records:{
+    products:(state.catalog_products||[]).filter(p=>p.active).map(p=>({id:p.id,name:p.name,kind:p.kind,business_line:p.business_line,keywords:p.keywords})),
     users:state.users.map(u=>({id:u.id,name:u.name,username:u.username,role:u.role,active:u.active})),
     customers:state.customers.filter(c=>!c.shared).map(c=>({id:c.id,name:c.name,owner_id:c.owner_id})),
     contacts:state.contacts.filter(c=>state.customers.some(customer=>customer.id===c.customer_id&&!customer.shared)).map(c=>({id:c.id,customer_id:c.customer_id,name:c.name,title:c.title})),
-    opportunities:state.opportunities.map(o=>({id:o.id,name:o.name,code:o.code,customer_id:o.customer_id,owner_id:o.owner_id,stage:o.stage,reference:o.reference})),
-    contracts:state.contracts.map(c=>({id:c.id,name:c.name,contract_no:c.contract_no,code:c.code,customer_id:c.customer_id,outstanding:c.outstanding/100,items:c.items.map(i=>({id:i.id,name:i.name,kind:i.kind,amount:i.amount/100})),payments:c.payments.map(p=>({id:p.id,amount:p.amount/100,status:p.status}))})),
+    opportunities:state.opportunities.map(o=>({id:o.id,name:o.name,code:o.code,customer_id:o.customer_id,owner_id:o.owner_id,stage:o.stage,reference:o.reference,next_action:o.next_action,follow_date:o.follow_date,updated_at:o.updated_at,product_ids:o.product_ids,requirement_summary:o.requirement_summary,primary_contact_id:o.primary_contact_id})),
+    contracts:state.contracts.map(c=>({id:c.id,name:c.name,contract_no:c.contract_no,code:c.code,customer_id:c.customer_id,outstanding:c.outstanding/100,items:c.items.map(i=>({id:i.id,name:i.name,kind:i.kind,product_id:i.product_id,business_line:i.business_line,amount:i.amount/100})),payments:c.payments.map(p=>({id:p.id,amount:p.amount/100,status:p.status}))})),
     ...(state.actor.role==='admin'?{configuration:{documents:state.integrationSettings.documents},rules,performance:state.performance.map(p=>({user_id:p.user_id,name:p.name,month:p.month,status:p.status})),commission_previews:(state.commission.realtime_previews||[]).map(p=>({sales_id:p.sales_id,name:p.name,kind:p.kind,period:p.period,base:p.base/100,rate:p.rate,estimated_total:p.estimated_total==null?null:p.estimated_total/100,issues:p.issues,read_only:true})),commission_batches:state.commission.batches.map(b=>({id:b.id,sales_id:b.sales_id,kind:b.kind,period:b.period,amount:b.amount/100,status:b.status}))}:{}),
   }};
 }
@@ -29,7 +30,7 @@ function resolveOperations(ctx, operations, state) {
   const refs=new Map(),named=new Map(),resolved=[];
   const filenames=(ctx.sourceFiles||[]).map(file=>file.name||file.filename);
   const registerName=(collection,field,value,ref)=>{if(!hasValue(value))return;const key=`${collection}:${field}:${normalize(String(value))}`;if(!named.has(key))named.set(key,new Set());named.get(key).add('$'+ref);};
-  const priority={member:0,customer:1,opportunity:2,contact:2,activity:3,quote:3,contract:4,contract_attachment:5,contract_archive:5,payment:6,target:6};
+  const priority={member:0,customer:1,contact:2,opportunity:3,activity:4,quote:4,contract:5,contract_attachment:6,contract_archive:6,payment:7,target:7};
   const ordered=[...operations].sort((a,b)=>(priority[a?.type]??6)-(priority[b?.type]??6));
   for(const op of ordered) {
     assert(op&&typeof op==='object'&&!Array.isArray(op)&&Object.hasOwn(definitions,op.type),'AI包含不支持的数据类型，禁止入库');
@@ -98,8 +99,8 @@ function applyOperation(ctx,op,refs) {
   const data=structuredClone(op.data);
   assert(Object.keys(data).length,'文档没有需要写入的业务字段');
   assert(Object.keys(data).every(key=>operationFields(op.type,op.action,ctx.actor.role).includes(key)),'AI草稿包含当前角色或操作不支持的字段，请重新识别资料');
-  for(const key of ['duplicate_ack','additional','active','performance_enabled','confirmed','both_stamped'])if(data[key]!==undefined)assert(typeof data[key]==='boolean',`${fieldNames[key]||key}须明确填写是或否`);
-  for(const key of ['customer_id','opportunity_id','contract_id','owner_id','user_id','entity_id','collaborator_pm','sales_id']) if(data[key]!==undefined&&data[key]!==null&&data[key]!=='') {
+  for(const key of ['duplicate_ack','additional','active','performance_enabled','confirmed','both_stamped','update_plan','plan_confirmed'])if(data[key]!==undefined)assert(typeof data[key]==='boolean',`${fieldNames[key]||key}须明确填写是或否`);
+  for(const key of ['customer_id','primary_contact_id','opportunity_id','contract_id','owner_id','user_id','entity_id','collaborator_pm','sales_id']) if(data[key]!==undefined&&data[key]!==null&&data[key]!=='') {
     if(typeof data[key]==='string'&&data[key].startsWith('$')) {
       const related=refs.get(data[key].slice(1));assert(related,`关联的本批记录尚未通过校验：${data[key]}`);
       const expected=key==='entity_id'?data.entity:intakeRelations[key];
@@ -117,6 +118,22 @@ function applyOperation(ctx,op,refs) {
     });
   }
   if(['customer','opportunity'].includes(op.type)&&op.action==='update')assert(Object.keys(data).some(key=>key!=='reason'),'请明确需要调整的字段，不能只填写原因');
+  if(data.item_allocations!==undefined){
+    assert(Array.isArray(data.item_allocations)&&data.item_allocations.length<=30,'回款分项须为最多30项的列表');
+    const contractId=data.contract_id||one(ctx.db,'SELECT contract_id FROM payments WHERE id=?',op.target_id)?.contract_id;
+    data.item_allocations=data.item_allocations.map(row=>{
+      assert(row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).every(k=>['item_id','amount'].includes(k)),'回款分项包含不支持字段');
+      let id=row.item_id;
+      if(typeof id==='string'&&id.startsWith('$')){
+        const match=id.match(/^\$([a-zA-Z][a-zA-Z0-9_]*):(\d+)$/),related=match&&refs.get(match[1]);
+        assert(related?.type==='contract'&&related.id===contractId,'回款分项须引用本笔合同的明细');
+        const items=all(ctx.db,'SELECT id FROM contract_items WHERE contract_id=? AND retired_at IS NULL ORDER BY id',contractId);
+        id=items[Number(match[2])-1]?.id;
+      }
+      assert(Number.isSafeInteger(Number(id))&&Number(id)>0,'请明确回款对应的合同行项');
+      return {item_id:Number(id),amount:row.amount};
+    });
+  }
   if(op.type==='rules')for(const [key,value] of Object.entries(data))assert(key==='customer_levels'?Array.isArray(value)&&value.length>0:value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length>0,`${fieldNames[key]}须明确提供需要修改的规则项`);
   const required=op.action==='update'?(def.updateRequired||(def.table?[]:def.required)):def.required;
   const missing=required.filter(key=>!hasValue(data[key]));
@@ -201,7 +218,12 @@ function duplicateSourceErrors(db,actor,operations,hashes) {
 function unresolvedQuestions(questions,files) {
   return questions.map(message=>({index:-1,record:'待补充资料',source_file:files.map(f=>f.name||f.filename).join('、')||'补充说明',message}));
 }
+function currentProtocol(ctx){
+  if(!ctx.withCurrentIntake)return ctx;
+  const mutate=ctx.mutate;return {...ctx,mutate:(...args)=>ctx.withCurrentIntake(()=>mutate(...args))};
+}
 export function saveIntake(ctx,b,prepared) {
+  ctx=currentProtocol(ctx);
   const {actor,db,insert,audit,state}=ctx;
   const previous=one(db,'SELECT id FROM ai_import_batches WHERE user_id=? AND source_hash=?',actor.id,inputHash(b));
   if(previous)return {id:previous.id,message:'相同资料已有接收记录，请查看原批次，避免重复入库'};
@@ -211,7 +233,7 @@ export function saveIntake(ctx,b,prepared) {
   const knownFiles=(b.files||[]).map(f=>createHash('sha256').update(Buffer.from(f.base64,'base64')).digest('hex'));
   errors.push(...duplicateSourceErrors(db,actor,operations,knownFiles));
   if(!operations.length)errors.push({index:-1,ref:'',record:'本批资料',message:'未识别到可入库记录，请按规范补齐业务字段或说明资料用途'});
-  const id=insert('ai_import_batches',{user_id:actor.id,source_hash:inputHash(b),summary:prepared.summary,questions:JSON.stringify(prepared.questions),operations:JSON.stringify(operations),errors:JSON.stringify(errors),model:prepared.model,usage:JSON.stringify(prepared.usage),source_text:b.text||'',source_context:JSON.stringify(b.context||{}),source_role:actor.role,base_revision:revision(db),created_at:now()});
+  const id=insert('ai_import_batches',{user_id:actor.id,source_hash:inputHash(b),summary:prepared.summary,questions:JSON.stringify(prepared.questions),operations:JSON.stringify(operations),errors:JSON.stringify(errors),model:prepared.model,usage:JSON.stringify(prepared.usage),source_text:b.text||'',source_context:JSON.stringify(b.context||{}),source_role:actor.role,base_revision:revision(db),created_at:now(),protocol_version:2,...(ctx.assistantTask?{assistant_task_id:ctx.assistantTask}:{})});
   for(const file of b.files||[]) {const content=Buffer.from(file.base64,'base64');insert('ai_uploads',{batch_id:id,filename:file.name,sha256:createHash('sha256').update(content).digest('hex'),content});}
   audit(actor,errors.length?'AI资料校验未通过':'AI资料已生成待确认草稿','ai_import',id,{count:operations.length,errors:errors.length,model:prepared.model});
   return {id,valid:!errors.length,message:errors.length?`有${errors.length}项缺失或不符合规范，整批禁止入库`:`已识别${operations.length}条操作，校验通过后等待确认入库`};
@@ -221,6 +243,8 @@ export function handleAIImports(ctx) {
   const match=path.match(/^\/api\/ai\/batches\/(\d+)\/(validate|confirm|cancel)$/);
   if(!match||method!=='POST')return;
   const batch=readBatch(db,Number(match[1]),actor);
+  assert(!batch.assistant_task_id||ctx.assistantTask===batch.assistant_task_id,'请从销售助手任务核对并确认当前草稿',409);
+  if(batch.protocol_version>=2)ctx=currentProtocol(ctx);
   ctx={...ctx,sourceFiles:all(db,'SELECT filename name,content FROM ai_uploads WHERE batch_id=?',batch.id)};
   assert(batch.state==='draft','该批次已处理，不能重复执行',409);
   if(match[2]==='cancel') {update('ai_import_batches',batch.id,{state:'cancelled'});audit(actor,'取消AI接收批次','ai_import',batch.id);return {id:batch.id,message:'已取消，业务数据未写入'};}

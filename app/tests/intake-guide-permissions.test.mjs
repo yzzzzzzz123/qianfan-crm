@@ -25,19 +25,19 @@ test('AI字段位置仅作说明，批次详情唯一且最近入库按确认日
   const S=(await f.request('/state',{actor})).body;
   assert.deepEqual(S.ai.batches.map(b=>b.id),[20,10]);
   assert.equal(S.ai.importHistory.find(record=>record.type==='customer').imported_at,'2026-10-29T09:00:00Z');
-  const html=renderPage(S,{view:'intake'}),guide=html.split('class="panel ai-field-list"')[1].split('class="panel ai-history"')[0];
+  const html=renderPage(S,{view:'intake',intakeTab:'upload'}),guide=html.split('class="panel ai-field-list"')[1].split('class="panel ai-history"')[0];
   assert.doesNotMatch(guide,/data-action=/);
   assert.match(guide,/17:00:00/);assert.doesNotMatch(guide,/9:00:00/);
   assert.equal((html.match(/data-action="ai-batch"/g)||[]).length,2);
-  const contacts=renderPage(S,{view:'intake',guideTable:'contacts'});
+  const contacts=renderPage(S,{view:'intake',intakeTab:'upload',guideTable:'contacts'});
   assert.match(contacts,/仅修改/);assert.match(contacts,/启用状态/);
   assert.match(contacts,/aria-label="仅新建时填写"/);
   assert.doesNotMatch(html,/仅新建：/);
-  const paymentsGuide=renderPage(S,{view:'intake',guideTable:'payments'});
+  const paymentsGuide=renderPage(S,{view:'intake',intakeTab:'upload',guideTable:'payments'});
   const payments=paymentsGuide.match(/<article[^>]*data-guide="payments">[^]*?<\/article>/)[0];
   assert.equal((payments.match(/data-field="pay_date"/g)||[]).length,1);
   assert.equal((payments.match(/data-field="checkpoint_date"/g)||[]).length,1);
-  assert.doesNotMatch(paymentsGuide+renderPage(S,{view:'intake',guideTable:'templates'}),/<strong>确认到账<\/strong>|<strong>催办检查点<\/strong>|<strong>批准公司模板<\/strong>/);
+  assert.doesNotMatch(paymentsGuide+renderPage(S,{view:'intake',intakeTab:'upload',guideTable:'templates'}),/<strong>确认到账<\/strong>|<strong>催办检查点<\/strong>|<strong>批准公司模板<\/strong>/);
 });
 
 test('客户联系人和报价合同分别展示真实入库时间，空对象不继承关联表时间',async t=>{
@@ -48,7 +48,7 @@ test('客户联系人和报价合同分别展示真实入库时间，空对象�
   insert.run('customers','c1','customer',customer.id,'customers','2026-10-20T02:00:00Z','customer-import');
   insert.run('contracts','ct1','contract',contract.id,'contracts','2026-10-22T04:00:00Z','contract-import');
   const S=(await f.request('/state',{actor})).body;
-  const row=id=>renderPage(S,{view:'intake',guideTable:id}).match(new RegExp('<article[^>]*data-guide="'+id+'">[^]*?</article>'))[0];
+  const row=id=>renderPage(S,{view:'intake',intakeTab:'upload',guideTable:id}).match(new RegExp('<article[^>]*data-guide="'+id+'">[^]*?</article>'))[0];
   assert.match(row('customers'),/2026\/10\/20 10:00:00/);assert.match(row('contracts'),/2026\/10\/22 12:00:00/);
   for(const id of ['contacts','quotes','attachments','payments']){
     assert.match(row(id),/最近入库 <span>暂无/);

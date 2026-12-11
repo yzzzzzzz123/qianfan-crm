@@ -23,6 +23,7 @@ import { api, setCsrf, setSimulationIdentity } from "./api.js";
 import { sessionControl, bindIdentityPicker } from './modules/developer-session.js';
 import {bindIntakeUpload,restoreIntakeUpload,setIntakeBusy,clearIntakeUpload} from './modules/intake-upload.js';
 import {intakeGuideCard} from './modules/intake.js';
+import {installAssistant} from './modules/assistant.js';
 import {syncTargetForm} from './modules/targets.js';
 import {manualChoices,manualChooser,manualCreateActions,manualFormRoles} from './modules/manual-entry.js';
 import {followupFilters,reportMonthForPage,selectCustomers,customerSearchText} from './modules/shared.js';
@@ -131,6 +132,7 @@ const commissionNavigation=createCommissionPeriodNavigation({
   onError:error=>toast(error.message,true),
 });
 const commissionLedger=installCommissionLedger(()=>S,{api,getP,content,reload,openHtml,toast});
+const salesAssistant=installAssistant(()=>S,{api,getP,openHtml,toast,reload});
 installCatalogController(()=>S,{api,reload,openHtml,toast});const minutesController=createMinutesController({getS:()=>S,getP,openHtml,content,reload,toast});
 async function showExpenses(contractId){expenseData=await api('/contracts/'+contractId+'/expenses');openHtml(expenseWorkspace(S,expenseData),true);}
 async function showRecycle(filters={}){recycleFilters=filters;const query=new URLSearchParams(Object.entries(filters).filter(([,v])=>v!==''&&v!=null));const data=await api('/records/recycle?'+query);openHtml(recycleWorkspace(S,data),true);mountRecycleWorkspace(dialog.querySelector('.recycle-workspace'),{search:showRecycle,preview:showRecyclePreview,onError:e=>toast(e.message,true)});}
@@ -149,6 +151,7 @@ function content() {
   if(current==='sales-map')salesMapController.mount(main.querySelector('.sales-map'),S,getP());
   void minutesController.mountFilters();
   if(current==='intake')restoreIntakeUpload();
+  salesAssistant.mount(content);
   livePresence.mount();
   if(!changingPeriod)commissionLedger.mount();
   document.title = `千帆 CRM · ${pages[current][0]}`;

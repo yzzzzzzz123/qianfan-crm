@@ -1,3 +1,5 @@
+import {migrateSalesAssistant} from './assistant-schema.mjs';
+import {migrateGroupReports} from './group-report-schema.mjs';
 import {migrateOpportunityWorkflow} from './opportunity-workflow-schema.mjs';
 import {migrateProductCatalog} from './product-catalog-schema.mjs';
 import {migrateCommissionMarginReviews} from './commission-margin-schema.mjs';
@@ -143,6 +145,8 @@ export function openDatabase(filename) {
   migrateProductCatalog(db);
   migrateCommissionMarginReviews(db);
   migrateOpportunityWorkflow(db);
+  migrateSalesAssistant(db);
+  migrateGroupReports(db);
   return db;
   } catch(error) {db.close();throw error;}
 }

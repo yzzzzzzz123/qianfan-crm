@@ -16,7 +16,7 @@ const quoteItems=amount=>[{name:'测试授权',kind:'标品',quantity:1,list_pri
 const signedFile=()=>({name:'双方签章.pdf',base64:Buffer.from('%PDF-1.7\nSynthetic test container; no claim of verified signatures').toString('base64')});
 const archive=()=>operation('contract_archive',{contract_id:'$contract1',source_file:'双方签章.pdf',both_stamped:true},{source_file:'双方签章.pdf'});
 const customer=operation('customer',{name:'AI隔离新客户',owner_id:2});
-const opportunity=operation('opportunity',{customer_id:'$customer1',name:'AI隔离新商机',owner_id:2,stage:'需求',amount:10000,product_amount:0,sale_type:'新签自建',order_type:'代销',next_action:'安排演示',follow_date:dateAdd(2)});
+const opportunity=operation('opportunity',{requirement_summary:'本次资料明确的采购需求',customer_id:'$customer1',name:'AI隔离新商机',owner_id:2,stage:'需求',amount:10000,product_amount:0,sale_type:'新签自建',order_type:'代销',next_action:'安排演示',follow_date:dateAdd(2)});
 
 test('固定字段规范由模型提示与服务端共享，禁止未知字段、无关别名和动作不支持的字段',async t=>{
   assert.ok(Object.isFrozen(intakeSchema));assert.ok(AI_SYSTEM.includes(JSON.stringify(schemaForAI())));

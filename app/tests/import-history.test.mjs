@@ -8,7 +8,7 @@ function source(db,entity,id,at,{related=[],status='imported',sheet='业务总�
   db.prepare('INSERT INTO source_records(source,source_table,source_id,entity,entity_id,payload,source_file,sheet_name,row_number,imported_at,fingerprint,status,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run('QFCRM',sheet,key,entity,id,JSON.stringify({values:{名称:'真实结构测试',备注:'<script>不可执行</script>'},cell_metadata:[],source_sha256:'synthetic-sha',related}),'QFCRM.xlsx',sheet,8,at,key,status,'');
 }
 const dates=history=>Object.fromEntries(history.map(row=>[row.type,row.imported_at]));
-const guideRow=(state,id)=>renderPage(state,{view:'intake',guideTable:id}).match(new RegExp('<article[^>]*data-guide="'+id+'">[^]*?</article>'))?.[0]||'';
+const guideRow=(state,id)=>renderPage(state,{view:'intake',intakeTab:'upload',guideTable:id}).match(new RegExp('<article[^>]*data-guide="'+id+'">[^]*?</article>'))?.[0]||'';
 
 test('真实来源和AI回执按实际业务类型合并最近入库，合同不会冒充回款，来源字段与日期可见',async t=>{
   const f=await fixture(t),admin=await f.login(1);

@@ -20,7 +20,7 @@ async function receive(f,actor,ai,operations,body={}) {
   return batch.body;
 }
 const confirm=(f,actor,batch)=>f.request(`/ai/batches/${batch.id}/confirm`,{actor,method:'POST',body:{version:batch.version,acknowledged:true}});
-const opportunity=(name,extra={})=>({customer_id:1,name,owner_id:2,stage:'需求',amount:12345.67,product_amount:0,sale_type:'新签分发',order_type:'代销',next_action:'确认范围',follow_date:dateAdd(3),...extra});
+const opportunity=(name,extra={})=>({customer_id:1,name,requirement_summary:'本次资料明确的采购需求',owner_id:2,stage:'需求',amount:12345.67,product_amount:0,sale_type:'新签分发',order_type:'代销',next_action:'确认范围',follow_date:dateAdd(3),...extra});
 
 test('每个AI字段都有真实SQLite列或明确控制用途，角色动作与现有写入权限一致',async t=>{
   const f=await fixture(t),tables=new Map();
@@ -86,7 +86,7 @@ test('兼容真实Qwen协作PM姓名输出，重校验保留原附件并只精�
   const ai=provider(),f=await fixture(t,{aiProvider:ai}),actor=await f.login(1);
   const pm=await f.request('/users',{actor,method:'POST',body:{name:'验收协作PM',username:'intake_verified_pm',role:'pm',dingtalk_only:true}});assert.equal(pm.status,200);
   // Regression shape copied from the paid Qwen response, containing synthetic acceptance data only.
-  const raw={type:'opportunity',action:'create',ref:'opportunity1',source_file:'随机业务资料-4720edad.md',data:{customer_id:'$customer1',name:'设备协同实施4720edad',owner_id:2,stage:'需求',amount:77976,product_amount:30000,sale_type:'新签自建',order_type:'千帆',next_action:'核对实施边界并提交交付计划',follow_date:'2026-11-12',collaborator_pm:'验收协作PM'},evidence:'协作PM：验收协作PM'};
+  const raw={type:'opportunity',action:'create',ref:'opportunity1',source_file:'随机业务资料-4720edad.md',data:{customer_id:'$customer1',name:'设备协同实施4720edad',requirement_summary:'核对设备协同及实施范围',owner_id:2,stage:'需求',amount:77976,product_amount:30000,sale_type:'新签自建',order_type:'千帆',next_action:'核对实施边界并提交交付计划',follow_date:dateAdd(2),collaborator_pm:'验收协作PM'},evidence:'协作PM：验收协作PM'};
   const files=[{name:raw.source_file,base64:Buffer.from('合成验收资料：协作PM为验收协作PM').toString('base64')}];
   let batch=await receive(f,actor,ai,[op('customer',{name:'宁波禾序4720edad科技有限公司',owner_id:2},{source_file:raw.source_file}),raw],{files});
   assert.deepEqual(batch.errors,[]);assert.equal(batch.operations.find(entry=>entry.type==='opportunity').data.collaborator_pm,pm.body.id);

@@ -54,7 +54,8 @@ test("M11-A04 各业务模块支持手动填写新建，文档上传统一保留
     ["rules", ""],
   ])
     {const html=formContent(s,type,id);assert.ok(html.includes(`data-form="${type}"`),type);assert.doesNotMatch(html,/type="password"/,type);if(type!=='quote')assert.doesNotMatch(html,/type="file"/,type);}
-  assert.match(renderPage(s,{view:'intake'}),/data-form="ai-intake"/);
+  assert.match(renderPage(s,{view:'intake'}),/data-assistant-form="create"/);
+  assert.match(renderPage(s,{view:'intake',intakeTab:'upload'}),/data-form="ai-intake"/);
   assert.match(renderPage(s,{view:'analytics',tab:'members'}),/data-action="manual-entry"/);
   assert.match(renderPage(s,{view:'activities'}),/data-action="new-activity"/);
   assert.match(renderPage(s,{view:'contracts'}),/data-action="new-contract"/);

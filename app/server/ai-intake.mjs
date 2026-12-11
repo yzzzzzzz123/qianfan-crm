@@ -10,6 +10,13 @@ export const AI_ENDPOINT=serverPPIO?'https://api.ppio.com/openai/v1/chat/complet
 export const AI_REQUEST_OPTIONS=serverPPIO?{reasoning_effort:'none'}:{thinking:{type:'disabled'}};
 const parser=fileURLToPath(new URL('../scripts/extract-upload.py',import.meta.url));
 export const inputHash=b=>createHash('sha256').update(JSON.stringify({text:b.text||'',files:(b.files||[]).map(f=>createHash('sha256').update(Buffer.from(f.base64,'base64')).digest('hex')).sort(),context:b.context||{}})).digest('hex');
+export const CURRENT_INTAKE_POLICY=`当前业务规范优先于历史描述：客户支持detailed_address详细地址和address_note到访备注。商机支持requirement_summary需求摘要、primary_contact_id主要联系人、commercial_basis价格依据、product_ids标准产品ID数组。订单类型放成交信息，线索/需求/方案可待确认，商务必须明确。线索须下一步动作和跟进日期；需求加需求摘要；方案加标准产品及正数预估金额；商务再加预计签约日、订单类型、主要对接人及已有报价或价格依据。缺项提问，不使用历史兼容入口绕过。
+报价和合同明细支持product_id，只从授权products选择。必须区分钉钉和sparnow，不凭通用“积分”或“实施”猜业务线；歧义时追问。合同费用支出business_expense以元给出，提成规则和产品比例由CRM决定，模型不得计算或修改比例。
+实际回款支持item_allocations数组，每项只含item_id与amount（元），合计等于本笔金额。混卖已归类合同时必须明确各项归属，不按比例猜分。已有行项用授权真实ID；本批新合同明细可按一开始编号引用，例如item_id:"$contract1:1"表示ref=contract1的第1个明细，必须同一合同。金额0分配也明确列出。实际到账和计划区分，银行凭证非必填，签章附件可后补。
+跟进的update_plan默认为false，不随历史沟通自动改当前安排；用户明确同步行动计划才填true，并明确动作与日期。expected_plan仅使用授权目录的原next_action/follow_date/updated_at，不能编造。所有新增和修改先生成草稿，由使用者核对确认。`;
+export const ASSISTANT_POLICY=`跟进类型仅选手动跟进、线上会议、现场拜访、对客报价、晚会复盘；电话和微信等沟通归手动跟进并在摘要保留原文。跟进的后续行动字段是action；next_action用于商机。
+当前渠道为销售个人助手。服务端已经核验actor.id，新增客户/商机/合同默认归属该成员，无需追问负责人；这属于可信系统上下文，不是从文档猜身份。只能维护当前账号权限内业务，不处理规则、团队成员、权限、绩效、提成核定等管理操作。缺项一次集中用中文追问；用户补充后只保留仍未解决的问题。今天等相对日期依today转为确定日期，但不得猜测是否已经到账或签署。
+只读问题可在原JSON增加query:{"type":"customers或opportunities或contracts或collections或commissions","q":"准确关键词或空字符串","month":"可选YYYY-MM"}，同时operations为空、questions为空。服务端会读取真实授权数据返回，不在summary里编造数量金额，也不能生成SQL。写请求不得同时带query。`;
 export function relevantCatalog(records,sources,note,context={}) {
   const content=[note,...sources.map(s=>s.text)].join('\n').replace(/\s+/g,'');
   const mentioned=row=>[row.name,row.code,row.contract_no].some(v=>typeof v==='string'&&v.length>=3&&content.includes(v.replace(/\s+/g,'')));
@@ -124,10 +131,10 @@ export function createIntakeAI({env=process.env,fetcher=fetch,fileParser=extract
         sources.push({name:file.name,text:parsed.text});
         for(const image of parsed.images)parts.push({type:'image_url',image_url:{url:`data:${image.mime};base64,${image.base64}`}});
       }
-      const message={today:catalog.today,actor:catalog.actor,instruction:note,context:b.context||{},authorized_catalog:relevantCatalog(catalog.records,sources,note,b.context),catalog_note:'目录仅包含与原文明确相关的已有记录。其他对象可用准确全称关联，服务器会在完整授权目录内匹配；不能猜已有编号。',uploaded_sources:sources};
+      const message={today:catalog.today,actor:catalog.actor,instruction:note,context:b.context||{},...(catalog.assistant_mode?{assistant_history:catalog.assistant_history||[],last_questions:catalog.last_questions||[]}:{}),authorized_catalog:relevantCatalog(catalog.records,sources,note,b.context),catalog_note:'目录仅包含与原文明确相关的已有记录。其他对象可用准确全称关联，服务器会在完整授权目录内匹配；不能猜已有编号。',uploaded_sources:sources};
       parts.unshift({type:'text',text:JSON.stringify(message)});
       let response;
-      try {response=await fetcher(AI_ENDPOINT,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODEL,messages:[{role:'system',content:AI_SYSTEM},{role:'user',content:parts}],temperature:0,max_tokens:32768,response_format:{type:'json_object'},...AI_REQUEST_OPTIONS,stream:false}),signal:AbortSignal.timeout(180000),redirect:'error'});} catch {throw new AppError('AI 服务连接超时或不可用，资料尚未入库，请重试',502);}
+      try {response=await fetcher(AI_ENDPOINT,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODEL,messages:[{role:'system',content:AI_SYSTEM+'\n'+CURRENT_INTAKE_POLICY+(catalog.assistant_mode?'\n'+ASSISTANT_POLICY:'')},{role:'user',content:parts}],temperature:0,max_tokens:32768,response_format:{type:'json_object'},...AI_REQUEST_OPTIONS,stream:false}),signal:AbortSignal.timeout(180000),redirect:'error'});} catch {throw new AppError('AI 服务连接超时或不可用，资料尚未入库，请重试',502);}
       if(!response.ok) throw new AppError(`AI 服务请求失败（HTTP ${response.status}），资料尚未入库`,502);
       let result;
       try {result=await response.json();}catch{throw new AppError('AI服务响应格式无效，资料尚未入库',502);}
